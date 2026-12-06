@@ -8,9 +8,11 @@ An R-based tool designed to calculate Vegetation Integrity (VI) scores from digi
 
 📄 How it works (in brief):
 
- Visit an area with native plants in it, make observations using iNaturalist. 
- Fill out observation fields (VI sub-components) on iNat.
- Run the calculate_vi() function in .
+1. Visit an area with native plants in it, make observations using iNaturalist.
+2. Fill out observation fields (VI sub-components) on iNat.
+3. Run the calculate_vi() function in .
+
+
 
 You then get a html that resembles a neatly filled out survey sheet, hyperlinked to the voucher records on iNaturalist. It's like a neatly organised index of a digital photo album, with VI calculation. The layout is set up with time-efficient ongoing monitoring in mind - print it out to complete your next visit of the plot in a fraction of the time!
 
