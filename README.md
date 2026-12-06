@@ -39,7 +39,7 @@ It may  be helpful to know that most of the above data entry steps are *much* fa
 
 **Next time**:
 
-You may want to re-use the same observations and adjust the obs field entries for future surveys (save the picture-taking effort), in this case it is easy to use the last output html as a pre-filled survey-sheet. Nonetheless, you can always make new observations of previously recorded species, as well as of previously undetected species, at later dates. Bear in mind that the R script prioritises obs field data from the most recent observation, for each species these are filled out for.
+You may want to re-use the same observations and adjust the obs field entries for future surveys (save the picture-taking effort), in this case it is easy to use the last output html as a pre-filled survey-sheet. Nonetheless, you can always make new observations of previously recorded species and for previously undetected species at later dates. Every time you run calculate_vi(), the latest data is pulled from the iNat API. Bear in mind that the R script prioritises obs field entries from the most recent observation they are filled out for.
 
 
 
