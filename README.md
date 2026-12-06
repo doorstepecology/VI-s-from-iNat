@@ -13,7 +13,7 @@ An R-based tool designed to calculate Vegetation Integrity (VI) scores from digi
 
 
 
-You then get a html that resembles a neatly filled out survey sheet, hyperlinked to the voucher records on iNaturalist. It's like a neatly organised index of a digital photo album, with VI calculation. The layout is set up with time-efficient ongoing monitoring in mind - print it out to complete your next visit of the plot in a fraction of the time!
+You then get a html that resembles a survey sheet, hyperlinked to the voucher records on iNaturalist. It's like a neatly organised index of a digital photo album, with VI calculation. The layout is set up with time-efficient ongoing monitoring in mind - print it out to complete your next visit of the plot in a fraction of the time!
 
 
 
