@@ -5,8 +5,7 @@ An R-based tool designed to calculate Vegetation Integrity (VI) scores from digi
 ***The instructions below assume familiarity with the NSW BAM and iNaturalist. This tool runs in R, but is designed to be friendly for non-programmers. No liability is accepted and no promises about the accuracy of the outputs made. For updates or support contact doorstepecology@gmail.com 
 
 
-
-📄 How it works (in brief):
+**📄 How it works (in brief):**
 
 1. Visit an area with native plants in it, make observations using iNaturalist.
 2. Fill out observation fields (VI sub-components) on iNat.
@@ -18,37 +17,46 @@ You then get a html that resembles a neatly filled out survey sheet, hyperlinked
 
 
 
-📄 Data entry on iNat
+**📄 Data entry on iNat**
 
-Fill out a matching survey ID for all observations in the plot, for example the survey ID "AA full floristics". These are set in the obs field: "Doorstep Ecology Virtual Herbaria" (or you can set your own obs field up in iNat)
+You need to add 3 observation fields to each plant they apply to:
 
-Fill out the field "Doorstep Ecology VI data; foliage cover" for all native plant observations with that survey ID
+1. Fill out a matching survey ID for **all** observations in the plot (native or exotic), for example the survey ID "AA full floristics". These are in the obs field: "Doorstep Ecology Virtual Herbaria"
+2. Fill out the field "Doorstep Ecology VI data; foliage cover" for **all native plants**
+3. Fill out the field "Doorstep Ecology VI data; Tree stem size class (dbh)" for observations of species which are trees 
 
-Fill out the obs field "Doorstep Ecology VI data; Tree stem size class (dbh)" for observations of species which are trees, 
-
-Pick an obs of a single plant in the plot (I usually use the largest tree), we refer to that as the "anchor observation". You only need to fill out the fields which apply to the whole plot once, in association with this anchor. These fields are:
-Doorstep Ecology VI data; chosen PCT
-Doorstep Ecology VI data; Log length (m)
-Doorstep Ecology VI data; Litter cover
+You then need to add 3 observation fields to only one observation each time you survey (I usually use the largest tree). We refer to this observation as the "anchor observation". You only need to fill out the fields which apply to the whole plot once in association with this anchor. These are:
+1. Doorstep Ecology VI data; chosen PCT
+2. Doorstep Ecology VI data; Log length (m)
+3. Doorstep Ecology VI data; Litter cover
 
 And voila! Above is all the data entry needed to be added to iNat obs to get a VI score from them.
-
-You may want to re-use the same observations and adjust the obs field entries for future surveys (save the picture-taking effort), in this case it is easy to use the last output html as a pre-filled survey-sheet. Nonetheless, you can always make new observations of previously recorded species, as well as of previously undetected species, at later dates. Bear in mind that the R script prioritises obs field data from the most recent observation, for each species these are filled out for.
 
 It may  be helpful to know that most of the above data entry steps are *much* faster when using the iNaturalist batch edit tool.
 
 
 
-📄 Notes when using the R script
+
+**Next time**:
+
+You may want to re-use the same observations and adjust the obs field entries for future surveys (save the picture-taking effort), in this case it is easy to use the last output html as a pre-filled survey-sheet. Nonetheless, you can always make new observations of previously recorded species, as well as of previously undetected species, at later dates. Bear in mind that the R script prioritises obs field data from the most recent observation, for each species these are filled out for.
+
+
+
+
+**📄 Notes when using the R script**
 
 The taxonomy used in the NSW Government growth-forms table does not always align with the taxonomy on iNat, if this happens you will be prompted to assign a growth-form group manually for the affected taxa (this is saved in your R workspace between sessions).
 
 If you know how to edit the R script (or can ask an LLM to help you), feel free to set up your own obs fields on iNat (eg substituting "Doorstep Ecology" with something specific to you.)
 
-Data Inputs:
+**Data Inputs:**
 observations-*.csv: Exported iNaturalist observations (please note, the observations need to be annotated with observation fields in line with a specific methodology)
 bionet-native-species-by-growth-form-data.csv: Native species growth form dataset sourced from NSW BioNet.
 CSVExport_PCT_Benchmarks_Export_*.csv: PCT benchmark attributes sourced from NSW BioNet.
+
+
+
 
 
 ⚖️ License & Data Attribution Code License
