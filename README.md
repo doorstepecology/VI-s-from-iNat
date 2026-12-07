@@ -26,7 +26,7 @@ To see how the tool works without the legwork, there are currently 3 demo sites:
 - **"TG"**: data from a natives-focused survey of a residential property in Sydney (inner west), where many of the plants were cultivated and already well known to the client. Consequently we did not take the time photographing every species on this property (only the spontaneous natives), but we did use iNaturalist to store a record of the presence and VI component attributes for all the native plants. As above, the true locations have been obscured.
 - **"Robert Cram Park SW corner"**: public data from a natives-focused survey of the corner of a park in Fairy Meadow, Wollongong.
 
-To try them, run the script from source in R, then type `calculate_vi()` in the R console and hit enter. It will ask for an observation field: use "Doorstep Ecology Virtual Herbaria". It will then ask for a site to calculate VI for: take your pick from "AA full floristics", "TG", or "Robert Cram Park SW corner", type one of those names and hit enter. Enjoy!
+To try them, run the script from source in R (ignore any parsing issues that might get flagged), then type `calculate_vi()` in the R console and hit enter. It will ask for an observation field: use "Doorstep Ecology Virtual Herbaria". It will then ask for a site to calculate VI for: take your pick from "AA full floristics", "TG", or "Robert Cram Park SW corner", type one of those names and hit enter. Enjoy!
 
 ---
 
