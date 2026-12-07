@@ -1,70 +1,95 @@
-Doorstep Ecology VI Score Calculator
+# Doorstep Ecology VI Score Calculator
 
 An R-based tool designed to calculate Vegetation Integrity (VI) scores from digitally vouchered (iNaturalist) plant records, aligned with the NSW Biodiversity Assessment Method (BAM).
 
-***The instructions below assume familiarity with the NSW BAM and iNaturalist. This tool runs in R, but is designed to be friendly for non-programmers. No liability is accepted and no promises about the accuracy of the outputs made. For updates or support contact doorstepecology@gmail.com 
+> The instructions below assume familiarity with the NSW BAM and iNaturalist. This tool runs in R, but is designed to be friendly for non-programmers. No liability is accepted and no promises about the accuracy of the outputs are made. For updates or support contact doorstepecology@gmail.com
 
+---
 
-**📄 How it works (in brief):**
+## 📄 How it works (in brief)
 
-1. Visit an area with native plants in it, make observations using iNaturalist.
-2. Fill out observation fields (VI sub-components) on iNat.
-3. Run the calculate_vi() function in .
+1. Visit an area with native plants in it and make observations using iNaturalist.
+2. Fill out observation fields on iNat which relate to VI sub-components.
+3. Run the `calculate_vi()` function in R.
 
+The output is an HTML file which resembles a survey sheet, hyperlinked to the voucher records. Like a well organised index to a digital photo album, with a VI calculation at the end. The output is saved in the R working directory, and should open in your browser. It's made with ongoing monitoring and collaborative restoration in mind.
 
+---
 
-You then get a html that resembles a survey sheet, hyperlinked to the voucher records on iNaturalist. It's like a neatly organised index of a digital photo album, with VI calculation. The layout is set up with time-efficient ongoing monitoring in mind - print it out to complete your next visit of the plot in a fraction of the time!
+## 📄 Demonstration data
 
+To see how the tool works without the legwork, there are 3 demo sites set up:
 
+- **"AA full floristics"**: data from a residential property in Wollongong, where as best we could we made verifiable (photographed) iNat obs of every species (both native and introduced). The true location of the data has been obscured to protect privacy.
+- **"TG"**: data from a natives-focused survey of a residential property in Sydney (inner west), where many of the plants were cultivated and already well known to the client. Consequently we did not take the time photographing every species on this property (only the spontaneous natives), but we did use iNaturalist to store a record of the presence and VI component attributes for all the native plants. As above, the true locations have been obscured.
+- **"Robert Cram Park SW corner"**: public data from a natives-focused survey of the corner of a park in Fairy Meadow, Wollongong.
 
-**📄 Data entry on iNat**
+To try them, run the script in R, use the observation field "Doorstep Ecology Virtual Herbaria", and enter one of the site IDs: "AA full floristics", "TG", or "Robert Cram Park SW corner".
 
-You need to add 3 observation fields to each plant they apply to:
+---
 
-1. Fill out a matching survey ID for **all** observations in the plot (native or exotic), for example the survey ID "AA full floristics". These are in the obs field: "Doorstep Ecology Virtual Herbaria"
-2. Fill out the field "Doorstep Ecology VI data; foliage cover" for **all native plants**
-3. Fill out the field "Doorstep Ecology VI data; Tree stem size class (dbh)" for observations of species which are trees 
+## 📄 Setting up
 
-You then need to add 3 observation fields to only one observation each time you survey (I usually use the largest tree). We refer to this observation as the "anchor observation". You only need to fill out the fields which apply to the whole plot once in association with this anchor. These are:
-1. Doorstep Ecology VI data; chosen PCT
-2. Doorstep Ecology VI data; Log length (m)
-3. Doorstep Ecology VI data; Litter cover
+You will need:
+
+- **R on your computer**, with the packages `tidyverse`, `APCalign`, and `httr2` installed.
+  To set up in R: create a project in R and define a working directory, then save the script from Github to it.
+- **An iNaturalist account**, and using this, create an observation field at https://www.inaturalist.org/observation_fields/new to link your sites. Set the allowed values for this observation field to your site IDs.
+- **An internet connection and a web browser.** The tool gets fresh information from the DCCEEW, iNaturalist, and Github each time it runs.
+
+---
+
+## 📄 Data entry
+
+1. Make plant observations in iNaturalist like usual in your site.
+2. For each observation, select your site ID (plot ID) in the observation field you made. For example, the site ID "AA full floristics" in the obs field "Doorstep Ecology Virtual Herbaria". (Tip: there is no need to do this piecemeal; you can fill out all the obs at once with the iNat batch edit tool.)
+3. Fill out the field "Doorstep Ecology VI data; foliage cover" for **native plants** in a 20m x 20m area.
+4. Fill out the field "Doorstep Ecology VI data; Tree stem size class (dbh)" for observations of species which are trees in a 20m x 50m area.
+
+### The anchor observation
+
+There are 2 observation fields which only need data entered for a single plant (I usually use the largest tree). This observation is referred to as the "anchor observation", and holds the information treated in R which applies to the whole 20m x 50m area. These two fields are:
+
+1. "Doorstep Ecology VI data; Log length (m)"
+2. "Doorstep Ecology VI data; Litter cover"
 
 And voila! Above is all the data entry needed to be added to iNat obs to get a VI score from them.
 
-It may  be helpful to know that most of the above data entry steps are *much* faster when using the iNaturalist batch edit tool.
+> **Note:** the R function defaults to using the SVTM PCT at the location of the anchor observation. This will likely be the wrong PCT if the anchor observations location data is obscured, or if the SVTM model is inaccurate. You can override this (i.e. choose your own PCT) by adding the PCT code to your anchor observation using the field "Doorstep Ecology VI data; chosen PCT".
 
+---
 
+## 📄 To calculate VI
 
+1. Open and run the script in R (hit "Source" on the top right of the code editor).
+2. Type `calculate_vi()` in the console and hit enter, then follow the small number of prompts. It will ask which observation field you are using to define your sites (press Enter to keep the one you used last), then which site to score, and on occasion it may ask for clarification about the growth-form group which applies to a plant.
+3. Wait a few seconds to a minute. The time depends on how fast the servers at NSW BioNet, iNaturalist and Github respond.
+4. Your results will open in a browser and be saved in the working directory
+5. Enjoy and share!
 
-**Next time**:
+---
 
-You may want to re-use the same observations and adjust the obs field entries for future surveys (save the picture-taking effort), in this case it is easy to use the last output html as a pre-filled survey-sheet. Nonetheless, you can always make new observations of previously recorded species and for previously undetected species at later dates. Every time you run calculate_vi(), the latest data is pulled from the iNat API. Bear in mind that the R script prioritises obs field entries from the most recent observation they are filled out for.
+## 📄 On-going monitoring
 
+You can make new observations or adjust the data for the plot at any later date. Every time you run `calculate_vi()`, the latest data is pulled from the iNat API. Where VI data is entered repeatedly for the same species, or when it looks like there could be more than one anchor observation, the R script uses the data associated with the more recent observation.
 
+For a plot you revisit, you can print out the last result to use as a pre-filled survey sheet. You can also adjust the VI component data on previous obs, so there is no need to get the camera out each time. In combination, this can save considerable effort and time when you want to revisit a plot and get an updated VI score.
 
+---
 
-**📄 Notes when using the R script**
+## ⚖️ License & Data Attribution
 
-The taxonomy used in the NSW Government growth-forms table does not always align with the taxonomy on iNat, if this happens you will be prompted to assign a growth-form group manually for the affected taxa (this is saved in your R workspace between sessions).
+### Code License
 
-If you know how to edit the R script (or can ask an LLM to help you), feel free to set up your own obs fields on iNat (eg substituting "Doorstep Ecology" with something specific to you.)
+The R code and scripts in this repository are available under the MIT License. The tool was conceived of and built by Samuel Cooper from Doorstep Ecology, with R code written largely by Claude from Anthropic.
 
-**Data Inputs:**
-observations-*.csv: Exported iNaturalist observations (please note, the observations need to be annotated with observation fields in line with a specific methodology)
-bionet-native-species-by-growth-form-data.csv: Native species growth form dataset sourced from NSW BioNet.
-CSVExport_PCT_Benchmarks_Export_*.csv: PCT benchmark attributes sourced from NSW BioNet.
+### Data Source Attribution
 
+Benchmark datasets and species growth form data are sourced from NSW BioNet (NSW Department of Climate Change, Energy, the Environment and Water) and used under the Creative Commons Attribution 4.0 International (CC BY 4.0) license. These are:
 
+- `bionet-native-species-by-growth-form-data.csv`: native species growth form dataset sourced from NSW BioNet.
+- `CSVExport_PCT_Benchmarks_Export_*.csv`: PCT benchmark attributes sourced from NSW BioNet.
 
+Likewise, the vegetation integrity concept and calculation method is derived from the [NSW Biodiversity Assessment Method](https://www.environment.nsw.gov.au/publications/biodiversity-assessment-method-2020) (NSW Department of Climate Change, Energy, the Environment and Water) and used under the Creative Commons Attribution 4.0 International (CC BY 4.0) licence.
 
-
-⚖️ License & Data Attribution Code License
-
-The R code and scripts in this repository are available under the MIT License. Data Sources & Attribution
-
-Benchmark datasets and species growth form data are sourced from NSW BioNet (NSW Department of Climate Change, Energy, the Environment and Water) and used under the Creative Commons Attribution 4.0 International (CC BY 4.0) license.
-
-Likewise the vegetation integrity concept and calculation method is derived from the NSW Biodiversity Assessment Method (https://www.environment.nsw.gov.au/publications/biodiversity-assessment-method-2020) (NSW Department of Climate Change, Energy, the Environment and Water) and used under the Creative Commons Attribution 4.0 International (CC BY 4.0) licence.
-
-Field observation data processed by this tool originates from user submissions on iNaturalist. The specific licence for the observation data is listed per observation in the data export csv,  in general these are CC-BY-NC
+Field observation data processed by this tool originates from user submissions on iNaturalist. The specific licence for these is set by the user in their settings.
