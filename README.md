@@ -2,7 +2,7 @@
 
 An R-based tool designed to calculate Vegetation Integrity (VI) scores from digitally vouchered (iNaturalist) plant records, aligned with the NSW Biodiversity Assessment Method (BAM).
 
-> The instructions below assume familiarity with the NSW BAM and iNaturalist. This tool runs in R, but is designed to be friendly for non-programmers. No liability is accepted and no promises about the accuracy of the outputs are made. For updates or support contact doorstepecology@gmail.com
+> The instructions below assume familiarity with the NSW BAM and iNaturalist. This tool runs in R, but is nonetheless designed to be friendly for non-programmers and first-time R users. For updates or support contact doorstepecology@gmail.com
 
 ---
 
@@ -93,3 +93,9 @@ Benchmark datasets and species growth form data are sourced from NSW BioNet (NSW
 Likewise, the vegetation integrity concept and calculation method is derived from the [NSW Biodiversity Assessment Method](https://www.environment.nsw.gov.au/publications/biodiversity-assessment-method-2020) (NSW Department of Climate Change, Energy, the Environment and Water) and used under the Creative Commons Attribution 4.0 International (CC BY 4.0) licence.
 
 Field observation data processed by this tool originates from user submissions on iNaturalist. The specific licence for these is set by the user in their settings.
+
+---
+
+## ⚖️ Liability
+
+No liability is accepted and no promises about the accuracy of the outputs are made. This tool cannot be used instead of the BAM-c in situations where the latter is required.
