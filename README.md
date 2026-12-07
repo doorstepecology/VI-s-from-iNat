@@ -12,9 +12,9 @@ An R-based tool designed to calculate Vegetation Integrity (VI) scores from digi
 2. Fill out observation fields on iNat which relate to VI sub-components.
 3. Run the `calculate_vi()` function in R.
 
-The output is an HTML file which resembles a survey sheet, hyperlinked to the voucher records. Like a well organised index to a digital photo album, with a VI calculation at the end. The output is saved in the R working directory, and should open in your browser.
+The output is an HTML file which resembles a survey sheet, hyperlinked to the voucher records. Like a well organised index to a digital photo album, with a VI calculation at the end. When you run calculate_vi(), the output is saved in the R working directory, and should also open in your browser (where it can be saved as a pdf).
 
-It's made with ongoing monitoring and collaborative restoration in mind.
+For many, a list of latin names and calculations makes for dry reading - but a flora assessment which comes with pictures is something else. This tool is made with ongoing monitoring and collaborative restoration in mind; hopefully making it easy for anyone to communicate the results of a survey accessibly to volunteer groups, clients, bush regen crews, and anyone else who might be interested. 
 
 ---
 
