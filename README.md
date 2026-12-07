@@ -2,7 +2,7 @@
 
 An R-based tool designed to calculate Vegetation Integrity (VI) scores from digitally vouchered (iNaturalist) plant records, aligned with the NSW Biodiversity Assessment Method (BAM).
 
-> The instructions below assume familiarity with the NSW BAM and iNaturalist. This tool runs in R, but is nonetheless designed to be friendly for non-programmers and first-time R users. For updates or support contact doorstepecology@gmail.com
+> The instructions below assume familiarity with the NSW BAM and iNaturalist. This tool runs in R, but is nonetheless designed to be friendly for non-programmers. For updates or support contact doorstepecology@gmail.com
 
 ---
 
@@ -12,19 +12,21 @@ An R-based tool designed to calculate Vegetation Integrity (VI) scores from digi
 2. Fill out observation fields on iNat which relate to VI sub-components.
 3. Run the `calculate_vi()` function in R.
 
-The output is an HTML file which resembles a survey sheet, hyperlinked to the voucher records. Like a well organised index to a digital photo album, with a VI calculation at the end. The output is saved in the R working directory, and should open in your browser. It's made with ongoing monitoring and collaborative restoration in mind.
+The output is an HTML file which resembles a survey sheet, hyperlinked to the voucher records. Like a well organised index to a digital photo album, with a VI calculation at the end. The output is saved in the R working directory, and should open in your browser. 
+
+It's made with ongoing monitoring and collaborative restoration in mind.
 
 ---
 
 ## 📄 Demonstration data
 
-To see how the tool works without the legwork, there are 3 demo sites set up:
+To see how the tool works without the legwork, there are currently 3 demo sites:
 
 - **"AA full floristics"**: data from a residential property in Wollongong, where as best we could we made verifiable (photographed) iNat obs of every species (both native and introduced). The true location of the data has been obscured to protect privacy.
 - **"TG"**: data from a natives-focused survey of a residential property in Sydney (inner west), where many of the plants were cultivated and already well known to the client. Consequently we did not take the time photographing every species on this property (only the spontaneous natives), but we did use iNaturalist to store a record of the presence and VI component attributes for all the native plants. As above, the true locations have been obscured.
 - **"Robert Cram Park SW corner"**: public data from a natives-focused survey of the corner of a park in Fairy Meadow, Wollongong.
 
-To try them, run the script in R, use the observation field "Doorstep Ecology Virtual Herbaria", and enter one of the site IDs: "AA full floristics", "TG", or "Robert Cram Park SW corner".
+To try them, run the script from source in R, then type "calculate_vi()" in the R console and hit enter. It will ask for an observation field - use "Doorstep Ecology Virtual Herbaria", it will then ask for a site to calculate VI for - take your pick from "AA full floristics", "TG", or "Robert Cram Park SW corner", type one of those names and hit enter. Enjoy!
 
 ---
 
