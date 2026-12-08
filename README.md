@@ -15,7 +15,7 @@ An R-based tool designed to calculate Vegetation Integrity (VI) scores from digi
 The output is an HTML file which resembles a survey sheet, hyperlinked to the voucher records. Like a well organised index to a digital photo album, with a VI calculation at the end. When you run calculate_vi(), the output is saved in the R working directory, and should also open in your browser (where it can be saved as a pdf).
 
 This tool is made with ongoing monitoring and collaborative restoration in mind; making it easy to communicate VI measurements to volunteer groups, clients, bush regen crews, and anyone else. 
-For many, a list of latin names makes for very dry reading - but an interactive collection of plant pictures is thoroughly interesting. This tool means anyone with access to the site can help build the VI data through taking their own pictures.
+For many, a list of latin names makes for very dry reading - but an interactive collection of plant pictures to click through and explore is thoroughly interesting. The tool also means anyone with a smartphone can help build the photographic library of a site.
 
 ---
 
@@ -31,7 +31,7 @@ To try them, run the script from source in R (with the packages below, ignore an
 
 ---
 
-## 🥾 Setting up to use it yourself
+## 🥾 Setting up
 
 You will need:
 
@@ -40,45 +40,48 @@ You will need:
 - **An iNaturalist account**, and using this, create an observation field at https://www.inaturalist.org/observation_fields/new to link your sites. Set the allowed values for this observation field to your site IDs.
 - **An internet connection and a web browser.** The tool gets fresh information from NSW SEED, iNaturalist, and Github each time it runs.
 
+Using R and setting up an observation field only needs to be done by one person associated with a site. After this, anyone can add to the data collection, without needing to know what R is or how the cool site species list document was made.
+
 ---
 
 ## 📸 Data entry
 
-1. Make plant observations in iNaturalist like usual in your site.
-2. For each observation, select your site ID (plot ID) in the observation field you made. For example, the site ID "AA full floristics" in the obs field "Doorstep Ecology Virtual Herbaria". (Tip: there is no need to do this piecemeal; you can fill out all the obs at once with the iNat batch edit tool.)
-3. Fill out the field "Doorstep Ecology VI data; foliage cover" for **native plants** in a 20m x 20m area.
-4. Fill out the field "Doorstep Ecology VI data; Tree stem size class (dbh)" for observations of species which are trees in a 20m x 50m area.
-
+1. Decide where your 20x50m site is, make iNaturalist observations of the native trees in this area, and then try to make observations of all of the native species (not just the trees) in a smaller (20mx20m) area within this site.
+2. For each observation, select your site ID (plot ID) in the observation field you made when setting up. For example, the site ID "AA full floristics" in the obs field "Doorstep Ecology Virtual Herbaria". (Tip: on iNaturalist in a browser, you can fill out all of these once with the batch edit tool)
+3. For all **native trees** in the 20m x 50m area, fill out the field "Doorstep Ecology VI data; Tree stem size class (dbh)"
+4. For all **native plants** in the 20m x 20m area, fill out the field "Doorstep Ecology VI data; foliage cover".
+   
 ### The anchor observation
 
-There are 2 observation fields which only need data entered for a single plant (I usually use the largest tree). This observation is referred to as the "anchor observation", and holds the information that R treats as applying to the whole 20m x 50m area. These two fields are:
+There are 2 observation fields which only need data entered for a single observation each survey (I usually use the largest tree). This observation is referred to as the "anchor observation". The anchor obs holds the information that R treats as applying to the whole 20m x 50m area. These two fields are:
 
 1. "Doorstep Ecology VI data; Log length (m)"
 2. "Doorstep Ecology VI data; Litter cover"
 
-And voila! Above is all the data entry needed to be added to iNat obs to get a VI score from them.
-
-> **Note:** the R function defaults to using the SVTM PCT at the location of the anchor observation. This will likely be the wrong PCT if the anchor observation's location data is obscured, or if the SVTM model is inaccurate. You can override this (i.e. choose your own PCT) by adding the PCT code to your anchor observation using the field "Doorstep Ecology VI data; chosen PCT".
-
----
+Put in values for those fields, and you are finished! Above is all the data entry needed to get a VI score.
 
 ## 🌳 To calculate VI
 
 1. Open and run the script in R (hit "Source" on the top right of the code editor).
-2. Type `calculate_vi()` in the console and hit enter, then follow the small number of prompts. It will ask which observation field you are using to define your sites (press Enter to keep the one you used last), then which site to score, and on occasion it may ask for clarification about the growth-form group which applies to a plant.
+2. Type `calculate_vi()` in the console and hit enter, then follow the small number of prompts. It will ask which observation field you are using to define your sites, then which site to score. On occasion it may ask for clarification about the growth-form group which applies to a plant.
 3. Wait a few seconds to a minute. The time depends on how fast the servers at NSW SEED, iNaturalist and Github respond.
 4. Your results will open in a browser and be saved in the working directory.
-5. Enjoy and share!
+5. Enjoy, and remember that the output is made for sharing
+
+
+**Note:** the tool uses the NSW government modelling (SVTM) to decide which plant community type (PCT) should be used in the VI calculation, and it does this using the publicly visible location of the anchor observation  - so this result will probably be incorrect if the public location of the site is obscured for privacy. In this situation, you can manually add the right PCT by filling out the field "Doorstep Ecology VI data; chosen PCT" for your anchor observation. You may find the website "trees near me" convenient to check which plant community to use.
 
 ---
 
 ## 🌱 On-going monitoring
 
-Anyone can make new observations for the site at any time, and you can adjust the data for the plot at any later date. The tool is designed so that you do not have to create new observations of every plant each time the VI components are updated, just update these in the obs field. Every time you run `calculate_vi()`, the latest data is pulled from the iNat API. 
+Anyone can make new observations for the site at any time, and you can adjust the measurements for the plot at any later date. The tool is designed so that you do not have to create new observations of every plant each time the VI components are updated, you can just update the obs field. 
 
-For a plot you revisit, you can print out the last result to use as a pre-filled survey sheet too - it is made with space for this.
+You can print out the last result to use as a pre-filled survey sheet too. This can make updating the cover scores much faster.
 
-Where VI data is entered repeatedly for the same species, or when it looks like there could be more than one anchor observation, the R script uses the data associated with the more recent observation.
+If a plant doubles in size - increase the % cover score for it, if a plant disappears, put the cover score at 0 (it will still appear in your natives species list this way, it just won't be counted towards the species richness and summed cover scores). Every time you run `calculate_vi()`, the latest dat is pulled from the iNat API. 
+
+Where VI data is entered repeatedly for the same species, or when there is more than one anchor observation, the R script uses the data associated with the most recent observation.
 
 Whilst you do not need to make new observations of every plant to get an updated VI score, I recommend adopting a convention of creating new obs for the anchor plant each time, only changing the log length and litter cover values when this happens. Doing so means that the date of the anchor observation is always the date your VI score components were last reviewed on-site.
 
