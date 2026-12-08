@@ -2,7 +2,7 @@
 
 An R-based tool designed to calculate Vegetation Integrity (VI) scores from digitally vouchered (iNaturalist) plant records, aligned with the NSW Biodiversity Assessment Method (BAM).
 
-> The instructions below assume familiarity with the NSW BAM and iNaturalist. This tool runs in R, but is nonetheless designed to be friendly for non-programmers. For updates or support contact doorstepecology@gmail.com
+> The instructions below assume familiarity with the NSW BAM and iNaturalist. The tool runs in R, and is designed to be friendly for non-programmers. For updates or support contact doorstepecology@gmail.com
 
 ---
 
@@ -14,23 +14,24 @@ An R-based tool designed to calculate Vegetation Integrity (VI) scores from digi
 
 The output is an HTML file which resembles a survey sheet, hyperlinked to the voucher records. Like a well organised index to a digital photo album, with a VI calculation at the end. When you run calculate_vi(), the output is saved in the R working directory, and should also open in your browser (where it can be saved as a pdf).
 
-For many, a list of latin names and calculations makes for dry reading - but a flora assessment which comes with pictures is something else. This tool is made with ongoing monitoring and collaborative restoration in mind; hopefully making it easy for anyone to communicate the results of a survey accessibly to volunteer groups, clients, bush regen crews, and anyone else who might be interested. 
+This tool is made with ongoing monitoring and collaborative restoration in mind; making it easy to communicate VI measurements to volunteer groups, clients, bush regen crews, and anyone else. 
+For many, a list of latin names makes for very dry reading - but an interactive collection of plant pictures is thoroughly interesting. This tool means anyone with access to the site can help build the VI data through taking their own pictures.
 
 ---
 
 ## 🔍 Demonstration data
 
-To see how the tool works without the legwork, there are currently 3 demo sites:
+To see how the tool works without the legwork, there are 3 demo sites:
 
 - **"AA full floristics"**: data from a residential property in Wollongong, where as best we could we made verifiable (photographed) iNat obs of every species (both native and introduced). The true location of the data has been obscured to protect privacy.
 - **"TG"**: data from a natives-focused survey of a residential property in Sydney (inner west), where many of the plants were cultivated and already well known to the client. Consequently we did not take the time photographing every species on this property (only the spontaneous natives), but we did use iNaturalist to store a record of the presence and VI component attributes for all the native plants. As above, the true locations have been obscured.
-- **"Robert Cram Park SW corner"**: public data from a natives-focused survey of the corner of a park in Fairy Meadow, Wollongong.
+- **"Robert Cram Park SW corner"**: public data from a natives-focused survey of the corner of a suburban park.
 
-To try them, run the script from source in R (ignore any parsing issues that might get flagged), then type `calculate_vi()` in the R console and hit enter. It will ask for the observation field which holds your sites: use "Doorstep Ecology Virtual Herbaria". It will then ask for a site to calculate VI for: take your pick from "AA full floristics", "TG", or "Robert Cram Park SW corner", type one of those names and hit enter. Enjoy!
+To try them, run the script from source in R (with the packages below, ignore any parsing issues flagged), then type `calculate_vi()` in the R console and hit enter. It will ask for the observation field which holds your sites: use "Doorstep Ecology Virtual Herbaria". It will then ask for a site to calculate VI for: take your pick from "AA full floristics", "TG", or "Robert Cram Park SW corner", type one of those names and hit enter. Enjoy!
 
 ---
 
-## 🥾 Setting up
+## 🥾 Setting up to use it yourself
 
 You will need:
 
@@ -73,9 +74,14 @@ And voila! Above is all the data entry needed to be added to iNat obs to get a V
 
 ## 🌱 On-going monitoring
 
-You can make new observations or adjust the data for the plot at any later date. Every time you run `calculate_vi()`, the latest data is pulled from the iNat API. Where VI data is entered repeatedly for the same species, or when it looks like there could be more than one anchor observation, the R script uses the data associated with the more recent observation.
+Anyone can make new observations for the site at any time, and you can adjust the data for the plot at any later date. The tool is designed so that you do not have to create new observations of every plant each time the VI components are updated, just update these in the obs field. Every time you run `calculate_vi()`, the latest data is pulled from the iNat API. 
 
-For a plot you revisit, you can print out the last result to use as a pre-filled survey sheet. You can also adjust the VI component data on previous obs, so there is no need to get the camera out each time. In combination, this can save considerable effort and time when you want to revisit a plot and get an updated VI score.
+For a plot you revisit, you can print out the last result to use as a pre-filled survey sheet too - it is made with space for this.
+
+Where VI data is entered repeatedly for the same species, or when it looks like there could be more than one anchor observation, the R script uses the data associated with the more recent observation.
+
+Whilst you do not need to make new observations of every plant to get an updated VI score, I recommend adopting a convention of creating new obs for the anchor plant each time, only changing the log length and litter cover values when this happens. Doing so means that the date of the anchor observation is always the date your VI score components were last reviewed on-site.
+
 
 ---
 
