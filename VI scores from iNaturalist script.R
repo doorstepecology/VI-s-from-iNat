@@ -4,8 +4,6 @@
 
 # You will be asked what obs field on iNaturalist your site is saved in, then asked for the site ID. The script then calculates the VI score and creates an output designed for sharing.
 
-# Setup (runs once per session) ----
-
 library(tidyverse)
 library(APCalign)
 library(httr2)
@@ -287,6 +285,9 @@ sheet_style <- r"(
   table.vi-box td { border: 3px solid #000; font-size: 24pt; font-weight: bold; padding: 8px 14px; }
   table.vi-box td.score { text-align: center; }
   table.vi-box td.note { font-size: 9pt; font-weight: normal; width: 28%; }
+
+  /* exotics page(s): each starts on a new page after the VI score page */
+  .exotics-page { page-break-before: always; }
 )"
 
 sheet_script <- r"(
@@ -310,7 +311,8 @@ external_link <- function(label, url) {
 # so it runs to the bottom of the page, and the last-page tables follow it directly if they fit.
 rows_per_column_page_1    <- 42  # rows that fit under the header block on page 1
 rows_per_column_full_page <- 51  # rows that fit on a later page
-rows_per_column_summary   <- 34  # height of the last-page tables, in row equivalents
+rows_per_column_summary   <- 38  # height of the last-page tables, in row equivalents
+rows_per_column_exotics   <- 48  # rows per column on each exotics page (full page less the heading); not yet measured, adjust after a test print
 
 # Growth form codes (TG, SG...) taken from the brackets in BioNet's primaryGrowthFormGroup,
 # named by growth form group as used in growth_form_order.
@@ -784,9 +786,12 @@ calculate_vi <- function(site_name = NULL) {
       }
     )
     
+    # Blank rows after the group: 3 if it has 3 or fewer species, as many as it has species for 4-5, otherwise 5
+    blank_row_count <- min(5, max(3, length(species_cells)))
+    
     tibble(
-      gf_code = c(rep(group_code, length(species_cells)), rep("", 5)),
-      cells   = c(species_cells, rep(blank_row_cells, 5))
+      gf_code = c(rep(group_code, length(species_cells)), rep("", blank_row_count)),
+      cells   = c(species_cells, rep(blank_row_cells, blank_row_count))
     )
   })
   
@@ -811,9 +816,14 @@ calculate_vi <- function(site_name = NULL) {
     page_capacity <- rows_per_column_full_page
   }
   
-  # Extra blank rows go after the last growth form group, so they land in the right-hand table.
-  padding_rows <- tibble(gf_code = "", cells = rep(blank_row_cells, 2 * rows_per_column - nrow(sheet_rows)))
-  sheet_rows <- bind_rows(sheet_rows, padding_rows)
+  # Give it nice padding for filling in later
+  left_rows  <- sheet_rows[seq_len(min(rows_per_column, nrow(sheet_rows))), ]
+  right_rows <- sheet_rows[-seq_len(min(rows_per_column, nrow(sheet_rows))), ]
+  right_rows <- right_rows[cumsum(right_rows$cells != blank_row_cells) > 0, ]
+  pad_to_column_height <- function(column_rows) {
+    bind_rows(column_rows, tibble(gf_code = "", cells = rep(blank_row_cells, rows_per_column - nrow(column_rows))))
+  }
+  sheet_rows <- bind_rows(pad_to_column_height(left_rows), pad_to_column_height(right_rows))
   
   species_half_html <- function(half_rows) {
     c(
@@ -832,6 +842,77 @@ calculate_vi <- function(site_name = NULL) {
     species_half_html(sheet_rows[-seq_len(rows_per_column), ]),
     "</div>"
   )
+  
+  # Species that are not a part of the VI score: species at the site with no foliage cover or DBH class logged on any of their observations ----
+  
+  # One row per species, from its most recent observation (for the link and cultivated flag).
+  # A species with a cover value on any observation (including 0), or a DBH class on any
+  # observation, is left out, as it's already on the VI species list.
+  exotic_species <- inat_raw %>%
+    filter(!is.na(site), !is.na(scientific_name)) %>%
+    arrange(desc(time_observed_at)) %>%
+    group_by(scientific_name) %>%
+    filter(all(is.na(foliage_cover)), all(is.na(dbh_class))) |> 
+    slice(1) %>%
+    ungroup() %>%
+    arrange(scientific_name) %>%
+    select(scientific_name, taxon_id, captive)
+  
+  exotic_blank_cells <- "<td class=\"species-name\"></td>"
+  
+  exotic_species_cells <- pmap_chr(
+    exotic_species,
+    function(scientific_name, taxon_id, captive) {
+      display_name <- if_else(str_detect(scientific_name, "\\s"), scientific_name, paste0(scientific_name, " sp."))
+      if (isTRUE(captive)) display_name <- paste0(display_name, " (cultivated)")
+      paste0(
+        "<td class=\"species-name\">",
+        if (is.na(taxon_id)) html_escape(display_name) else external_link(display_name, species_search_url(taxon_id)),
+        "</td>"
+      )
+    }
+  )
+  
+  # Layout: columns needed = species / rows per column.
+  # Up to 2 columns: 2 columns on one page. 3 columns: 3 columns on one page.
+  # 4 columns: 2 columns over two pages. Beyond that, as few pages as possible,
+  # using 3 columns per page only where 2 per page wouldn't be enough.
+  exotic_columns_needed <- max(1, ceiling(length(exotic_species_cells) / rows_per_column_exotics))
+  exotic_page_count <- ceiling(exotic_columns_needed / 3)
+  exotic_columns_per_page <- if (2 * exotic_page_count >= exotic_columns_needed) 2 else 3
+  
+  # Pad with blank rows so every column runs to the bottom of its page
+  exotic_slots_per_page <- exotic_columns_per_page * rows_per_column_exotics
+  exotic_rows <- c(
+    exotic_species_cells,
+    rep(exotic_blank_cells, exotic_page_count * exotic_slots_per_page - length(exotic_species_cells))
+  )
+  
+  exotic_column_html <- function(column_rows) {
+    c(
+      "<div><table class=\"species\">",
+      "<tbody>",
+      paste0("<tr>", column_rows, "</tr>"),
+      "</tbody></table></div>"
+    )
+  }
+  
+  exotics_html <- map(seq_len(exotic_page_count), function(page_number) {
+    first_slot_on_page <- (page_number - 1) * exotic_slots_per_page
+    column_html <- map(seq_len(exotic_columns_per_page), function(column_number) {
+      first_row_in_column <- first_slot_on_page + (column_number - 1) * rows_per_column_exotics
+      exotic_column_html(exotic_rows[first_row_in_column + seq_len(rows_per_column_exotics)])
+    })
+    c(
+      "<div class=\"exotics-page\">",
+      paste0("<h2>Taxa which were not included in VI calculation", if (page_number > 1) " (continued)", "</h2>"),
+      "<div class=\"species-columns\">",
+      unlist(column_html),
+      "</div>",
+      "</div>"
+    )
+  }) %>%
+    unlist()
   
   # Last page: left table (400 m2 plot), richness and cover sums with percent of benchmark ----
   
@@ -920,9 +1001,10 @@ calculate_vi <- function(site_name = NULL) {
     "<h1>Doorstep Ecology VI scores from iNaturalist - survey sheet</h1>",
     "<table class=\"header\">",
     paste0("<tr><th>Observation field</th><td colspan=\"3\">", external_link(site_field_name, field_url), "</td></tr>"),
-    paste0("<tr><th>Survey ID</th><td>", external_link(site_name, survey_id_url), "</td><th>Date range for scored observations</th><td>", date_range_text, "</td></tr>"),
+    paste0("<tr><th>Survey ID</th><td>", external_link(site_name, survey_id_url), "</td><th>Date range of observations</th><td>", date_range_text, "</td></tr>"),
     paste0("<tr><th>PCT</th><td colspan=\"3\">", html_escape(paste0(chosen_pct, " - ", chosen_pct_name, " (", pct_source, ")")), "</td></tr>"),
-    paste0("<tr><th>Recorders</th><td>", paste(user_link(recorder_logins), collapse = ", "), "</td><th>Anchor observation</th><td><em>", observation_link(anchor_species_label, anchor_obs_id), "</em></td></tr>"),
+    paste0("<tr><th>Recorders</th><td colspan=\"3\">", paste(user_link(recorder_logins), collapse = ", "), "</td></tr>"),
+    paste0("<tr><th>Anchor observation</th><td><em>", observation_link(anchor_species_label, anchor_obs_id), "</em></td><th>Date of anchor observation</th><td>", format(plotwide_data$observed_date[1], "%d %b %Y"), "</td></tr>"),
     "</table>",
     species_table_html,
     paste0("<div class=\"summary-block", if (summary_starts_new_page) " last-page" else "", "\">"),
@@ -941,6 +1023,7 @@ calculate_vi <- function(site_name = NULL) {
     paste0("<td class=\"score\">", format_sheet_number(site_scores$vi_score), "</td>"),
     paste0("<td class=\"note\">(calculated ", calculated_on, " using benchmarks from PCT ", chosen_pct, ")</td></tr></table>"),
     "</div>",
+    exotics_html,
     "</body></html>"
   )
   
