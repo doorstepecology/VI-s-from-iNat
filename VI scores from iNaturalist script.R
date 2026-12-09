@@ -414,11 +414,53 @@ calculate_vi <- function(site_name = NULL) {
       dbh_class     = `field:doorstep ecology vi data; tree stem size class (dbh)`
     )
   
+  ## Anchor observation and PCT (resolved before dedup, as the dedup needs the large tree threshold) ----
+  
+  plotwide_data <- inat_raw %>% #"plotwide_data" refers largely to components of the function score which are not necessarily related to an individual plant, but which for the purposes of our pipeline get tied by convention to the largest tree on-site.
+    filter(!is.na(site), !is.na(litter_cover), !is.na(log_length), !is.na(foliage_cover) | !is.na(dbh_class)) %>%
+    arrange(desc(time_observed_at)) %>% # the anchor is the most recent obs with litter cover and log length filled in; its chosen PCT may be blank (then it's looked up)
+    group_by(site) %>%
+    slice(1) %>%
+    ungroup() %>%
+    select(site, pct_id, litter_cover, log_length, latitude, longitude, coordinates_obscured, id, user_login, observed_date)
+  
+  # The PCT on the anchor observation (manual) wins. If it's blank, look it up from the NSW State
+  # Vegetation Type Map at the anchor's coordinates: extant map first, then the modelled pre-1750 map.
+  if (is.na(plotwide_data$pct_id[1])) {
+    if (isTRUE(plotwide_data$coordinates_obscured[1])) {
+      warning("The anchor observation's coordinates are obscured, so the PCT lookup may land in the wrong polygon")
+    }
+    svtm_result <- lookup_pct_from_svtm(plotwide_data$latitude[1], plotwide_data$longitude[1])
+    plotwide_data$pct_id[1] <- svtm_result$pct_id
+    pct_source <- svtm_result$source
+  } else {
+    pct_source <- "assigned manually"
+  }
+  if (!as.numeric(plotwide_data$pct_id[1]) %in% benchmark_avg$pct_id) {
+    stop("PCT ", plotwide_data$pct_id[1], " (", pct_source, ") has no benchmarks in the benchmarks table")
+  }
+  
+  site_pct <- plotwide_data %>%
+    select(site, pct_id) %>%
+    mutate(pct_id = as.numeric(pct_id))
+  
+  # DBH classes at or above the PCT's large tree threshold; these skip the dedup below
+  large_tree_threshold_cm <- benchmark_avg %>%
+    filter(pct_id == site_pct$pct_id[1]) %>%
+    pull(`Large Tree Threshold Size`) %>%
+    first()
+  large_tree_classes <- dbh_class_lookup %>%
+    filter(class_lower >= large_tree_threshold_cm) %>%
+    pull(dbh_class)
+  
   ## Create inat_cleaned ----
+  # Repeat observations of the same species (and DBH class) collapse to one row, except
+  # large trees, where every observation is kept so each is counted as its own tree.
   inat_cleaned <- inat_raw %>%
     filter(!is.na(foliage_cover) | !is.na(dbh_class)) %>%
+    mutate(large_tree_id = if_else(dbh_class %in% large_tree_classes, as.numeric(id), NA_real_)) %>%
     arrange(desc(time_observed_at)) %>%
-    distinct(site, scientific_name, dbh_class, .keep_all = TRUE) %>%
+    distinct(site, scientific_name, dbh_class, large_tree_id, .keep_all = TRUE) %>%
     group_by(site, scientific_name) %>%
     mutate(foliage_cover = if_else(time_observed_at == max(time_observed_at), foliage_cover, NA_real_)) %>%
     ungroup() %>%
@@ -529,14 +571,6 @@ calculate_vi <- function(site_name = NULL) {
   
   # Extract some VI score components ----
   
-  plotwide_data <- inat_joined %>% #"plotwide_data" refers largely to components of the function score which are not necessarily related to an individual plant, but which for the purposes of our pipeline get tied by convention to the largest tree on-site.
-    filter(!is.na(site), !is.na(litter_cover), !is.na(log_length)) %>%
-    arrange(desc(time_observed_at)) %>% # the anchor is the most recent obs with litter cover and log length filled in; its chosen PCT may be blank (then it's looked up)
-    group_by(site) %>%
-    slice(1) %>%
-    ungroup() %>%
-    select(site, pct_id, litter_cover, log_length, latitude, longitude, coordinates_obscured, id, user_login, observed_date)
-  
   # Individual tree structure data (one row per individual tree per site, identified by its own dbh_class), for the tree stem size class counts.
   tree_stem_data <- inat_joined %>%
     filter(!is.na(site), !is.na(dbh_class)) %>%
@@ -560,26 +594,6 @@ calculate_vi <- function(site_name = NULL) {
     )
   
   # Composition & Structure Condition Scores (BAM Equations 16-18, average rainfall year) ----
-  
-  # The PCT on the anchor observation (manual) wins. If it's blank, look it up from the NSW State
-  # Vegetation Type Map at the anchor's coordinates: extant map first, then the modelled pre-1750 map.
-  if (is.na(plotwide_data$pct_id[1])) {
-    if (isTRUE(plotwide_data$coordinates_obscured[1])) {
-      warning("The anchor observation's coordinates are obscured, so the PCT lookup may land in the wrong polygon")
-    }
-    svtm_result <- lookup_pct_from_svtm(plotwide_data$latitude[1], plotwide_data$longitude[1])
-    plotwide_data$pct_id[1] <- svtm_result$pct_id
-    pct_source <- svtm_result$source
-  } else {
-    pct_source <- "assigned manually"
-  }
-  if (!as.numeric(plotwide_data$pct_id[1]) %in% benchmark_avg$pct_id) {
-    stop("PCT ", plotwide_data$pct_id[1], " (", pct_source, ") has no benchmarks in the benchmarks table")
-  }
-  
-  site_pct <- plotwide_data %>%
-    select(site, pct_id) %>%
-    mutate(pct_id = as.numeric(pct_id))
   
   # --- Composition: cumulative species richness per growth form group ---
   # complete() fills in any growth form group with zero observed richness at a
@@ -737,7 +751,7 @@ calculate_vi <- function(site_name = NULL) {
     first()
   
   anchor_obs_id <- plotwide_data$id[1]
-  anchor_species <- inat_joined %>% filter(id == anchor_obs_id) %>% pull(scientific_name) %>% first()
+  anchor_species <- inat_raw %>% filter(id == anchor_obs_id) %>% pull(scientific_name) %>% first()
   anchor_species_label <- if_else(str_detect(anchor_species, "\\s"), anchor_species, paste0(anchor_species, " sp."))
   pct_benchmarks <- benchmark_avg %>% filter(pct_id == chosen_pct)
   
@@ -971,6 +985,9 @@ calculate_vi <- function(site_name = NULL) {
   })
   
   plot_attribute_rows <- c(
+    paste0("<tr><th>Number of large trees</th><td class=\"center\" colspan=\"2\">",
+           observation_link(paste0(sum(tree_rows$class_lower >= large_tree_threshold), " (", format_sheet_number(pct_benchmarks$`No.of large trees(per 0.1ha)`), ")"), tree_rows$id[tree_rows$class_lower >= large_tree_threshold]),
+           "</td></tr>"),
     paste0("<tr><th>Length of logs (m)</th><td class=\"center\" colspan=\"2\">",
            observation_link(paste0(format_sheet_number(plotwide_data$log_length[1]), " (", format_sheet_number(pct_benchmarks$`Total length of fallen logs`), ")"), anchor_obs_id),
            "</td></tr>"),
@@ -1027,7 +1044,7 @@ calculate_vi <- function(site_name = NULL) {
     "</body></html>"
   )
   
-  sheet_path <- paste0(str_replace_all(site_name, "[^A-Za-z0-9 _-]", ""), " - VI survey sheet.html")
+  sheet_path <- paste0(str_replace_all(site_name, "[^A-Za-z0-9 _-]", ""), " - VI survey sheet ", format(Sys.Date(), "%Y-%m-%d"), ".html")
   write_lines(sheet_html, sheet_path)
   message("Survey sheet written to: ", normalizePath(sheet_path))
   if (interactive()) browseURL(sheet_path)
