@@ -2,7 +2,7 @@
 #
 # Run this whole script once per session (Source button), this loads the packages and reference data and defines calculate_vi(). Then, type calculate_vi() in the console.
 
-# You will be asked what obs field on iNaturalist your site is saved in, then asked for the site ID. The script then calculates the VI score and creates an output designed for sharing.
+# You will be asked what obs field on iNaturalist your site is saved in, then whether the VI is for restoration, impact assessment or simple curiosity, then asked for the site ID. The script then calculates the VI score and creates an output designed for sharing.
 
 library(tidyverse)
 library(APCalign)
@@ -192,6 +192,7 @@ fetch_site_observations <- function(site_field_value, site_field_name) {
       observed_on      = observation$observed_on %||% NA_character_,
       scientific_name  = observation$taxon$name %||% NA_character_,
       captive          = observation$captive %||% NA,
+      introduced       = observation$taxon$introduced %||% NA,  # iNat checklist status of the taxon at the observation's location
       taxon_id         = observation$taxon$id %||% NA,
       latitude         = suppressWarnings(as.numeric(location_parts[1])),
       longitude        = suppressWarnings(as.numeric(location_parts[2])),
@@ -285,6 +286,14 @@ sheet_style <- r"(
   table.vi-box td { border: 3px solid #000; font-size: 24pt; font-weight: bold; padding: 8px 14px; }
   table.vi-box td.score { text-align: center; }
   table.vi-box td.note { font-size: 9pt; font-weight: normal; width: 28%; }
+
+  /* option 3: restoration and impact assessment scores side by side */
+  h3 { font-size: 11pt; margin: 4px 0; }
+  .method-columns { display: flex; gap: 6mm; align-items: flex-start; }
+  .method-columns > div { flex: 1; min-width: 0; }
+  .method-columns table.vi-box { margin-top: 6mm; }
+  .method-columns table.vi-box td { font-size: 18pt; padding: 6px 8px; }
+  .method-columns table.vi-box td.note { font-size: 8pt; }
 
   /* exotics page(s): each starts on a new page after the VI score page */
   .exotics-page { page-break-before: always; }
@@ -390,6 +399,25 @@ calculate_vi <- function(site_name = NULL) {
   site_field_id <- lookup_observation_field_id(site_field_name)
   write_lines(site_field_name, site_field_default_file)
   
+  # Ask what the VI is for. Restoration leaves cultivated and locally introduced plants out of species richness (composition)
+  # and out of the tree regeneration check; impact assessment counts them; curiosity gives both.
+  cat(
+    "\n For handling native plantings and NSW-native-but-locally-introduced taxa - the VI can be calculated",
+    "\n differently to include or exclude these from the species richness and tree-regen scoring.",
+    "\n For restoration projects, the program author believes that vegetation integrity should", 
+     "\n relate to native plants completing their lifecycles on a site. So when restoration is the goal",
+    "\n I encourage a metric which scores spontaneous natives as more valuable than plantings", 
+    "\n However, when the VI score calculation needs to follow the BAM, we must include these species",
+    "\nSo, what are you calculating VI for?", 
+    "\n  1. Restoration",
+    "\n  2. Impact assessment or BOS work",
+    "\n  3. Curiosity, please give me both numbers side by side\n"
+  )
+  purpose_choice <- str_trim(readline("Choose 1, 2 or 3: "))
+  if (!purpose_choice %in% c("1", "2", "3")) stop("Enter 1, 2 or 3")
+  methods_to_run <- switch(purpose_choice, "1" = "restoration", "2" = "impact assessment", "3" = c("restoration", "impact assessment"))
+  show_ranges <- purpose_choice == "3"
+  
   # Ask which site (value of that field) to score.
   if (is.null(site_name)) site_name <- readline("Site to calculate VI for (obs field value): ")
   if (site_name == "") stop("No site entered")
@@ -458,9 +486,14 @@ calculate_vi <- function(site_name = NULL) {
   # large trees, where every observation is kept so each is counted as its own tree.
   inat_cleaned <- inat_raw %>%
     filter(!is.na(foliage_cover) | !is.na(dbh_class)) %>%
-    mutate(large_tree_id = if_else(dbh_class %in% large_tree_classes, as.numeric(id), NA_real_)) %>%
+    mutate(
+      cultivated = captive %in% TRUE,  # iNat's captive/cultivated flag; missing is treated as not cultivated
+      introduced_locally = introduced %in% TRUE,  # listed as introduced at the site's location; missing is treated as not introduced
+      excluded_in_restoration = cultivated | introduced_locally,
+      large_tree_id = if_else(dbh_class %in% large_tree_classes, as.numeric(id), NA_real_)
+    ) %>%
     arrange(desc(time_observed_at)) %>%
-    distinct(site, scientific_name, dbh_class, large_tree_id, .keep_all = TRUE) %>%
+    distinct(site, scientific_name, dbh_class, large_tree_id, cultivated, .keep_all = TRUE) %>%  # a cultivated and a spontaneous record of the same species are both kept
     group_by(site, scientific_name) %>%
     mutate(foliage_cover = if_else(time_observed_at == max(time_observed_at), foliage_cover, NA_real_)) %>%
     ungroup() %>%
@@ -477,6 +510,9 @@ calculate_vi <- function(site_name = NULL) {
       log_length,
       dbh_class,
       captive,
+      cultivated,
+      introduced_locally,
+      excluded_in_restoration,
       taxon_id,
       latitude,
       longitude,
@@ -574,46 +610,47 @@ calculate_vi <- function(site_name = NULL) {
   # Individual tree structure data (one row per individual tree per site, identified by its own dbh_class), for the tree stem size class counts.
   tree_stem_data <- inat_joined %>%
     filter(!is.na(site), !is.na(dbh_class)) %>%
-    select(site, scientific_name, dbh_class, id, user_login, observed_date)
+    select(site, scientific_name, dbh_class, cultivated, introduced_locally, excluded_in_restoration, id, user_login, observed_date)
   
-  # Calculate raw composition values using benchmark headers.
+  # Composition Condition Score (BAM Equations 16-18, average rainfall year) ----
+  
+  # --- Composition: cumulative species richness per growth form group ---
   # A species whose current foliage cover is 0 (no above-ground parts) doesn't count
   # towards richness. Only one row per site x species keeps a non-NA foliage_cover
   # (see inat_cleaned), so a 0 here is that species' current cover.
-  comp_raw <- inat_joined %>%
-    filter(!is.na(site), !is.na(benchmark_col)) %>%
-    group_by(site, scientific_name) %>%
-    filter(!any(foliage_cover == 0, na.rm = TRUE)) %>%
-    ungroup() %>%
-    distinct(site, benchmark_col, scientific_name) %>%
-    count(site, benchmark_col) %>%
-    pivot_wider(
-      names_from = benchmark_col,
-      values_from = n,
-      values_fill = 0
-    )
+  # With exclude_flagged = TRUE (restoration), a species also doesn't count if every
+  # one of its records is cultivated or listed as introduced at the site's location. complete() fills in any growth form group with zero
+  # observed richness, and keeps the site even if nothing is left to count.
+  calculate_composition_detail <- function(exclude_flagged) {
+    inat_joined %>%
+      filter(!is.na(site), !is.na(benchmark_col)) %>%
+      group_by(site, scientific_name) %>%
+      filter(!any(foliage_cover == 0, na.rm = TRUE), !(exclude_flagged && all(excluded_in_restoration))) %>%
+      ungroup() %>%
+      distinct(site, benchmark_col, scientific_name) %>%
+      count(site, benchmark_col) %>%
+      rename(growth_form = benchmark_col, observed = n) %>%
+      complete(site = site_pct$site, growth_form = richness_cols, fill = list(observed = 0)) %>%
+      left_join(site_pct, by = "site") %>%
+      left_join(benchmark_richness, by = c("pct_id", "growth_form")) %>%
+      growth_form_condition_detail()
+  }
   
-  # Composition & Structure Condition Scores (BAM Equations 16-18, average rainfall year) ----
+  # One set of composition results per method being run, named by method, e.g. composition_detail_by_method[["restoration"]]
+  composition_detail_by_method <- map(set_names(methods_to_run), ~ calculate_composition_detail(exclude_flagged = (.x == "restoration")))
   
-  # --- Composition: cumulative species richness per growth form group ---
-  # complete() fills in any growth form group with zero observed richness at a
-  # site (comp_raw only has columns for growth forms actually observed
-  # somewhere in the data).
-  composition_detail <- comp_raw %>%
-    pivot_longer(-site, names_to = "growth_form", values_to = "observed") %>%
-    complete(site, growth_form = richness_cols, fill = list(observed = 0)) %>%
-    left_join(site_pct, by = "site") %>%
-    left_join(benchmark_richness, by = c("pct_id", "growth_form")) %>%
-    growth_form_condition_detail()
+  composition_scores_by_method <- map(composition_detail_by_method, function(detail) {
+    detail %>%
+      growth_form_condition_score() %>%
+      rename(composition_score = score)
+  })
   
-  composition_scores <- composition_detail %>%
-    growth_form_condition_score() %>%
-    rename(composition_score = score)
-  
-  # One formatted table per site, e.g. composition_tables[["TG"]]
-  composition_tables <- unique(composition_detail$site) %>%
-    set_names() %>%
-    map(~ format_condition_table(composition_detail, .x))
+  # One formatted table per site per method, e.g. composition_tables_by_method[["restoration"]][["TG"]]
+  composition_tables_by_method <- map(composition_detail_by_method, function(detail) {
+    unique(detail$site) %>%
+      set_names() %>%
+      map(~ format_condition_table(detail, .x))
+  })
   
   # --- Structure: cumulative foliage cover per growth form group ---
   # Only one row per site x species keeps a non-NA foliage_cover value (see
@@ -646,33 +683,36 @@ calculate_vi <- function(site_name = NULL) {
   # Function Condition Score (BAM Equations 19-22, static weights, Table 17) ----
   
   # Large trees, tree regeneration, and stem size classes are all derived from
-  # individual tree observations (tree_stem_data).
-  function_tree_attributes <- tree_stem_data %>%
-    left_join(dbh_class_lookup, by = "dbh_class") %>%
-    left_join(site_pct, by = "site") %>%
-    left_join(
-      benchmark_avg %>%
-        select(pct_id,
-               large_tree_threshold = `Large Tree Threshold Size`,
-               large_tree_benchmark = `No.of large trees(per 0.1ha)`),
-      by = "pct_id"
-    ) %>%
-    group_by(site, large_tree_threshold, large_tree_benchmark) %>%
-    summarise(
-      observed_large_trees = sum(class_lower >= large_tree_threshold),
-      tree_regen_present   = any(dbh_class == "under 5cm"),
-      # stem size classes present, excluding regen (class_lower == 0) and
-      # large trees (class_lower >= large_tree_threshold)
-      num_stem_classes     = n_distinct(class_lower[class_lower > 0 & class_lower < large_tree_threshold]),
-      .groups = "drop"
-    ) %>%
-    left_join(stem_class_score_table, by = c("large_tree_threshold", "num_stem_classes")) %>%
-    transmute(
-      site,
-      ufs_large_trees  = unweighted_condition_score(observed_large_trees, large_tree_benchmark),
-      ufs_tree_regen   = if_else(tree_regen_present, 100, 0),
-      ufs_stem_classes
-    )
+  # individual tree observations (tree_stem_data). Under restoration rules, stems
+  # under 5 cm only count as tree regeneration if at least one is neither cultivated nor introduced locally.
+  calculate_function_tree_attributes <- function(exclude_flagged_regen) {
+    tree_stem_data %>%
+      left_join(dbh_class_lookup, by = "dbh_class") %>%
+      left_join(site_pct, by = "site") %>%
+      left_join(
+        benchmark_avg %>%
+          select(pct_id,
+                 large_tree_threshold = `Large Tree Threshold Size`,
+                 large_tree_benchmark = `No.of large trees(per 0.1ha)`),
+        by = "pct_id"
+      ) %>%
+      group_by(site, large_tree_threshold, large_tree_benchmark) %>%
+      summarise(
+        observed_large_trees = sum(class_lower >= large_tree_threshold),
+        tree_regen_present   = any(dbh_class == "under 5cm" & !(exclude_flagged_regen & excluded_in_restoration)),
+        # stem size classes present, excluding regen (class_lower == 0) and
+        # large trees (class_lower >= large_tree_threshold)
+        num_stem_classes     = n_distinct(class_lower[class_lower > 0 & class_lower < large_tree_threshold]),
+        .groups = "drop"
+      ) %>%
+      left_join(stem_class_score_table, by = c("large_tree_threshold", "num_stem_classes")) %>%
+      transmute(
+        site,
+        ufs_large_trees  = unweighted_condition_score(observed_large_trees, large_tree_benchmark),
+        ufs_tree_regen   = if_else(tree_regen_present, 100, 0),
+        ufs_stem_classes
+      )
+  }
   
   # Length of logs and litter cover are plot-wide measurements, compared
   # directly against their benchmarks.
@@ -693,23 +733,31 @@ calculate_vi <- function(site_name = NULL) {
     )
   
   # Eq. 22: FCS = sum of each attribute's UFS x its static weight (Table 17).
-  function_scores <- function_plot_attributes %>%
-    left_join(function_tree_attributes, by = "site") %>%
-    mutate(
-      function_score =
-        ufs_large_trees  * 0.35 +
-        ufs_logs         * 0.20 +
-        ufs_litter       * 0.15 +
-        ufs_tree_regen   * 0.15 +
-        ufs_stem_classes * 0.15
-    )
+  function_scores_by_method <- map(set_names(methods_to_run), function(method) {
+    function_plot_attributes %>%
+      left_join(calculate_function_tree_attributes(exclude_flagged_regen = (method == "restoration")), by = "site") %>%
+      mutate(
+        function_score =
+          ufs_large_trees  * 0.35 +
+          ufs_logs         * 0.20 +
+          ufs_litter       * 0.15 +
+          ufs_tree_regen   * 0.15 +
+          ufs_stem_classes * 0.15
+      )
+  })
   
-  # Vegetation Integrity Score (geometric mean of the three condition scores) ----
+  # Vegetation Integrity Score (geometric mean of the three condition scores), one row per site per method ----
   
-  vi_scores <- composition_scores %>%
-    left_join(structure_scores, by = "site") %>%
-    left_join(function_scores %>% select(site, function_score), by = "site") %>%
-    mutate(vi_score = (composition_score * structure_score * function_score)^(1/3))
+  vi_scores <- map_dfr(methods_to_run, function(method) {
+    composition_scores_by_method[[method]] %>%
+      left_join(structure_scores, by = "site") %>%
+      left_join(function_scores_by_method[[method]] %>% select(site, function_score), by = "site") %>%
+      mutate(
+        vi_method = method,
+        vi_score = (composition_score * structure_score * function_score)^(1/3)
+      ) %>%
+      relocate(vi_method)
+  })
   
   # Survey sheet data ----
   
@@ -812,12 +860,13 @@ calculate_vi <- function(site_name = NULL) {
   # Work out how many rows each column needs so the list runs to the bottom of the page. If the
   # last-page tables still fit on the page the list ends on, they follow it directly (with the
   # blank rows above them); otherwise the list is padded to the page bottom and they start a new page.
+  summary_rows <- rows_per_column_summary + if (show_ranges) 3 else 0  # option 3 adds a label line to the score tables
   rows_per_column_needed <- ceiling(nrow(sheet_rows) / 2)
   rows_on_earlier_pages <- 0
   page_capacity <- rows_per_column_page_1
   repeat {
-    if (rows_per_column_needed <= rows_on_earlier_pages + page_capacity - rows_per_column_summary) {
-      rows_per_column <- rows_on_earlier_pages + page_capacity - rows_per_column_summary
+    if (rows_per_column_needed <= rows_on_earlier_pages + page_capacity - summary_rows) {
+      rows_per_column <- rows_on_earlier_pages + page_capacity - summary_rows
       summary_starts_new_page <- FALSE
       break
     }
@@ -941,11 +990,34 @@ calculate_vi <- function(site_name = NULL) {
     )
   }
   
+  # Option 3: richness as a range, from restoration (cultivated and locally introduced plants excluded) up to impact assessment (all plants).
+  # If the two counts are the same, the plain single value is shown.
+  summed_value_range_cells <- function(observed_low, observed_high, benchmark) {
+    if (observed_low == observed_high) return(summed_value_cells(observed_high, benchmark))
+    percent_range <- if_else(
+      !is.na(benchmark) & benchmark > 0,
+      paste0(format_sheet_number(100 * observed_low / benchmark), "%-", format_sheet_number(100 * observed_high / benchmark), "%"),
+      "-"
+    )
+    paste0(
+      "<td class=\"num\">", format_sheet_number(observed_low), "-", format_sheet_number(observed_high), " (", format_sheet_number(benchmark), ")</td>",
+      "<td class=\"num\">", percent_range, "</td>"
+    )
+  }
+  
   group_summary <- map(growth_form_order, function(group_name) {
-    richness_row <- composition_detail %>% filter(growth_form == paste(group_name, "richness"))
-    cover_row    <- structure_detail   %>% filter(growth_form == paste(group_name, "cover"))
+    richness_label <- paste(group_name, "richness")
+    cover_row      <- structure_detail %>% filter(growth_form == paste(group_name, "cover"))
+    richness_cells_for_group <- if (show_ranges) {
+      low_row  <- composition_detail_by_method[["restoration"]] %>% filter(growth_form == richness_label)
+      high_row <- composition_detail_by_method[["impact assessment"]] %>% filter(growth_form == richness_label)
+      summed_value_range_cells(low_row$observed, high_row$observed, high_row$benchmark)
+    } else {
+      richness_row <- composition_detail_by_method[[1]] %>% filter(growth_form == richness_label)
+      summed_value_cells(richness_row$observed, richness_row$benchmark)
+    }
     list(
-      richness = summed_value_cells(richness_row$observed, richness_row$benchmark),
+      richness = richness_cells_for_group,
       cover    = summed_value_cells(cover_row$observed, cover_row$benchmark)
     )
   })
@@ -967,6 +1039,11 @@ calculate_vi <- function(site_name = NULL) {
   large_tree_threshold <- pct_benchmarks$`Large Tree Threshold Size`
   tree_rows <- tree_stem_data %>% left_join(dbh_class_lookup, by = "dbh_class")
   
+  # Stems under 5 cm are present but all cultivated or introduced locally: flagged where the restoration rule is in play (options 1 and 3)
+  regen_rows <- tree_rows %>% filter(dbh_class == "under 5cm")
+  flag_cultivated_only_regen <- purpose_choice != "2" && nrow(regen_rows) > 0 && all(regen_rows$excluded_in_restoration)
+  regen_flag_label <- if (any(regen_rows$introduced_locally)) "Yes (cultivated or introduced only)" else "Yes (cultivated only)"
+  
   dbh_labels <- c(
     "under 5cm" = "< 5 cm", "5-9cm" = "5 – 9 cm", "10-19cm" = "10 – 19 cm", "20-29cm" = "20 – 29 cm",
     "30-49cm" = "30 – 49 cm", "50-79cm" = "50 – 79 cm", "80cm plus" = "80 + cm"
@@ -978,7 +1055,7 @@ calculate_vi <- function(site_name = NULL) {
     row_label   <- paste0(dbh_labels[[this_dbh_class]], if (isTRUE(class_lower == large_tree_threshold)) " (large tree threshold)" else "")
     paste0(
       "<tr><th>", html_escape(row_label), "</th>",
-      "<td class=\"center\">", if (length(class_ids) > 0) observation_link("Yes", class_ids) else "No", "</td>",
+      "<td class=\"center\">", if (length(class_ids) > 0) observation_link(if (this_dbh_class == "under 5cm" && flag_cultivated_only_regen) regen_flag_label else "Yes", class_ids) else "No", "</td>",
       if (this_dbh_class == "under 5cm") "<td class=\"na\">n/a</td>" else "<td></td>",
       "</tr>"
     )
@@ -1004,8 +1081,32 @@ calculate_vi <- function(site_name = NULL) {
     "</tbody></table>"
   )
   
-  site_scores <- vi_scores %>% filter(site == site_name)
+  # Component scores table and big VI score box for one method
+  method_scores_html <- function(method) {
+    site_scores <- vi_scores %>% filter(site == site_name, vi_method == method)
+    c(
+      "<table><thead><tr><th>Composition</th><th>Structure</th><th>Function</th></tr></thead><tbody>",
+      paste0("<tr><td class=\"num\">", format_sheet_number(site_scores$composition_score),
+             "</td><td class=\"num\">", format_sheet_number(site_scores$structure_score),
+             "</td><td class=\"num\">", format_sheet_number(site_scores$function_score), "</td></tr>"),
+      "</tbody></table>",
+      "<table class=\"vi-box\"><tr><td>VI score</td>",
+      paste0("<td class=\"score\">", format_sheet_number(site_scores$vi_score), "</td>"),
+      paste0("<td class=\"note\">(calculated ", calculated_on, " using benchmarks from PCT ", chosen_pct, ")</td></tr></table>")
+    )
+  }
   calculated_on <- paste0(as.integer(format(Sys.Date(), "%d")), format(Sys.Date(), "/%m/%y"))
+  
+  # Option 3 gives both methods side by side, each labelled; options 1 and 2 give a single set
+  score_sections_html <- if (show_ranges) {
+    c(
+      "<div class=\"method-columns\">",
+      map(methods_to_run, ~ c("<div>", paste0("<h3>", str_to_sentence(.x), "</h3>"), method_scores_html(.x), "</div>")) %>% unlist(),
+      "</div>"
+    )
+  } else {
+    method_scores_html(methods_to_run)
+  }
   
   # Assemble the HTML sheet ----
   sheet_html <- c(
@@ -1031,14 +1132,7 @@ calculate_vi <- function(site_name = NULL) {
     "<div>", right_table_html, "</div>",
     "</div>",
     "<h2>Vegetation integrity component scores</h2>",
-    "<table><thead><tr><th>Composition</th><th>Structure</th><th>Function</th></tr></thead><tbody>",
-    paste0("<tr><td class=\"num\">", format_sheet_number(site_scores$composition_score),
-           "</td><td class=\"num\">", format_sheet_number(site_scores$structure_score),
-           "</td><td class=\"num\">", format_sheet_number(site_scores$function_score), "</td></tr>"),
-    "</tbody></table>",
-    "<table class=\"vi-box\"><tr><td>VI score</td>",
-    paste0("<td class=\"score\">", format_sheet_number(site_scores$vi_score), "</td>"),
-    paste0("<td class=\"note\">(calculated ", calculated_on, " using benchmarks from PCT ", chosen_pct, ")</td></tr></table>"),
+    score_sections_html,
     "</div>",
     exotics_html,
     "</body></html>"
@@ -1052,10 +1146,10 @@ calculate_vi <- function(site_name = NULL) {
   print(vi_scores)
   invisible(list(
     vi_scores = vi_scores,
-    composition_detail = composition_detail,
+    composition_detail_by_method = composition_detail_by_method,
     structure_detail = structure_detail,
-    function_scores = function_scores,
-    composition_tables = composition_tables,
+    function_scores_by_method = function_scores_by_method,
+    composition_tables_by_method = composition_tables_by_method,
     structure_tables = structure_tables,
     sheet_path = sheet_path
   ))
