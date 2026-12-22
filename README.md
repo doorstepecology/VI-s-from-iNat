@@ -21,13 +21,19 @@ For many, a list of latin names makes for very dry reading - but an interactive 
 
 ## 🔍 Demonstration data
 
-To see how the tool works without the legwork, there are 3 demo sites:
+Two example outputs are in this Github repo:
+Survey sheet - AA full floristics (plantings excluded).pdf
+Survey sheet - Robert Cram Park SW corner (plantings included).pdf
+
+
+
+To see how the tool works without the legwork, there are 3 demo sites to play with:
 
 - **"AA full floristics"**: data from a residential property in Wollongong, where as best we could we made verifiable (photographed) iNat obs of every species (both native and introduced). The true location of the data has been obscured to protect privacy.
 - **"TG"**: data from a natives-focused survey of a residential property in Sydney (inner west), where many of the plants were cultivated and already well known to the client. Consequently we did not take the time photographing every species on this property (only the spontaneous natives), but we did use iNaturalist to store a record of the presence and VI component attributes for all the native plants. As above, the true locations have been obscured.
 - **"Robert Cram Park SW corner"**: public data from a natives-focused survey of the corner of a suburban park.
 
-To try them, run the script from source in R (with the packages below, ignore any parsing issues flagged), then type `calculate_vi()` in the R console and hit enter. It will ask for the observation field which holds your sites: use "Doorstep Ecology Virtual Herbaria". It will then ask for a site to calculate VI for: take your pick from "AA full floristics", "TG", or "Robert Cram Park SW corner", type one of those names and hit enter. Enjoy!
+To try them out in R, run the script from source in R (with the packages below, ignore any parsing issues flagged), then type `calculate_vi()` in the R console and hit enter. It will ask for the observation field which holds your sites: use "Doorstep Ecology Virtual Herbaria". It will then ask for a site to calculate VI for: take your pick from "AA full floristics", "TG", or "Robert Cram Park SW corner", type one of those names and hit enter. Enjoy!
 
 ---
 
