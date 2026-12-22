@@ -1,36 +1,43 @@
 # Doorstep Ecology VI scores from iNaturalist ----
-#
-# Run this whole script once per session (Source button), this loads the packages and reference data and defines calculate_vi(). Then, type calculate_vi() in the console.
 
-# You will be asked what obs field on iNaturalist your site is saved in, then whether the VI is for restoration, impact assessment or simple curiosity, then asked for the site ID. The script then calculates the VI score and creates an output designed for sharing.
 
+# Run this whole script once per session (Source button), this loads the packages and reference data and defines calculate_vi(). 
+
+#Then, type calculate_vi() in the console whenever you want to calculate a VI score. 
+
+#See readme on gitHub for details on how to enter site data on iNaturalist.
+
+# The first time using this tool you will be asked what obs field on iNaturalist your site is saved in, then whether the VI is for restoration, impact assessment or simple curiosity, then asked for the site ID. After that you'll have default options automatically saved. 
+
+#After typing calculate_vi() and hitting enter, and follow the prompts. The script creates a html output designed for sharing which should open in your browser and save in your R workspace. (The easiest way to generate a printable pdf is through your browser.)
+
+
+
+
+
+
+#packages
 library(tidyverse)
 library(APCalign)
 library(httr2)
 
+# Load data ----
 # creative commons 4.0 data, originally from the NSW DCCEEW Bionet (https://www.environment.nsw.gov.au/topics/animals-and-plants/biodiversity/nsw-bionet)
 benchmarks <- read_csv("https://raw.githubusercontent.com/doorstepecology/VI-s-from-iNat/main/CSVExport_PCT_Benchmarks_Export_20260808080340.csv")
 growth_form <- read_csv("https://raw.githubusercontent.com/doorstepecology/VI-s-from-iNat/main/bionet-native-species-by-growth-form-data.csv")
-
-# File holding the most recently used site observation field
-site_field_default_file <- "site_field_default.txt"
-
-# File path for aligning taxonomy step (tier 3 of the growth form assignment section).
-# If there's no copy in the working directory, fetch the shared one from GitHub.
+# Manual GF groups If there's no copy in the working directory, fetch the shared one from GitHub.
 bespoke_file <- "bespoke_growth_forms.csv"
 if (!file.exists(bespoke_file)) {
   tryCatch(
     download.file(
       "https://raw.githubusercontent.com/doorstepecology/VI-s-from-iNat/main/bespoke_growth_forms.csv",
-      destfile = bespoke_file, mode = "wb", quiet = TRUE
-    ),
-    error = function(e) {
-      if (file.exists(bespoke_file)) file.remove(bespoke_file)
-      message("Couldn't download bespoke_growth_forms.csv from GitHub; starting without one.")
-    }
+      destfile = bespoke_file, mode = "wb", quiet = TRUE )
   )
 }
+# Saved settings (in the working directory): last used field and purpose, sites scored before, and a PCT found for each anchor location (so SVTM only needs to be asked once per location).
+vi_cache_file <- "vi_cache.rds"
 
+# Reference values ----
 # The six growth form groups scored:
 richness_cols <- c(
   "Tree richness", "Shrub richness", "Grass & grass - like richness",
@@ -41,36 +48,13 @@ cover_cols <- c(
   "Forb cover", "Fern cover", "Other cover"
 )
 growth_form_order <- c("Tree", "Shrub", "Grass & grass - like", "Forb", "Fern", "Other")
-
-# Benchmark values per PCT (average rainfall)
-benchmark_avg <- benchmarks %>%
-  filter(str_detect(`PCT Benchmark Variation`, regex("AVERAGE RAINFALL", ignore_case = TRUE))) %>%
-  select(
-    pct_id = `Plant Community Type ID(PCT ID)`,
-    all_of(richness_cols), all_of(cover_cols),
-    `Total length of fallen logs`, `Litter cover`,
-    `No.of large trees(per 0.1ha)`, `Large Tree Threshold Size`
-  ) %>%
-  mutate(pct_id = as.numeric(pct_id))
-
-benchmark_richness <- benchmark_avg %>%
-  select(pct_id, all_of(richness_cols)) %>%
-  pivot_longer(all_of(richness_cols), names_to = "growth_form", values_to = "benchmark")
-
-benchmark_cover <- benchmark_avg %>%
-  select(pct_id, all_of(cover_cols)) %>%
-  pivot_longer(all_of(cover_cols), names_to = "growth_form", values_to = "benchmark")
-
-# Ordered dbh_class categories and their lower bound (cm), used both to test
-# against the large tree threshold and to count stem size classes present.
+# Ordered dbh_class categories and their lower bound (cm), used both to test against the large tree threshold and to count stem size classes present.
 dbh_class_lookup <- tibble(
   dbh_class   = c("under 5cm", "5-9cm", "10-19cm", "20-29cm", "30-49cm", "50-79cm", "80cm plus"),
   class_lower = c(0, 5, 10, 20, 30, 50, 80)
 )
 
-# Table 18: tree stem size class scores, by large tree benchmark threshold
-# and number of stem size classes present (excluding large trees and
-# regenerating trees).
+# Table 18: tree stem size class scores, by large tree benchmark threshold and number of stem size classes present (excluding large trees and regenerating trees).
 stem_class_score_table <- tribble(
   ~large_tree_threshold, ~num_stem_classes, ~ufs_stem_classes,
   80, 0, 0,   80, 1, 9,    80, 2, 40,  80, 3, 76,  80, 4, 95, 80, 5, 100,
@@ -105,45 +89,24 @@ unweighted_condition_score <- function(observed, benchmark) {
 }
 
 # Eq. 16 (via unweighted_condition_score), Eq. 17 (dynamic weight), applied
-# to any observed-vs-benchmark growth form table, keeping one row per growth
-# form group. Expects columns: site, growth_form, observed, benchmark.
+# to an observed-vs-benchmark growth form table, keeping one row per growth
+# form group. Expects columns: growth_form, observed, benchmark.
 growth_form_condition_detail <- function(observed_benchmark_long) {
   observed_benchmark_long %>%
-    mutate(ucs_i = unweighted_condition_score(observed, benchmark)) %>%
-    group_by(site) %>%
-    mutate(weight_i = benchmark / sum(benchmark, na.rm = TRUE),
-           wcs_i = ucs_i * weight_i) %>%
-    ungroup()
+    mutate(
+      ucs_i    = unweighted_condition_score(observed, benchmark),
+      weight_i = benchmark / sum(benchmark, na.rm = TRUE),
+      wcs_i    = ucs_i * weight_i
+    )
 }
 
 # Eq. 18: sums a detail table (from growth_form_condition_detail) to one
-# condition score per site.
+# condition score.
 growth_form_condition_score <- function(detail) {
-  detail %>%
-    group_by(site) %>%
-    summarise(score = sum(wcs_i, na.rm = TRUE), .groups = "drop")
+  sum(detail$wcs_i, na.rm = TRUE)
 }
 
-# Lays out one site's detail table like the BAM-C "Calculation results" tab:
-# growth form groups as columns, Benchmark/Observed mean/Unweighted/Weighted/
-# Dynamic weight as rows.
-format_condition_table <- function(detail, target_site) {
-  detail %>%
-    filter(site == target_site) %>%
-    mutate(growth_form = factor(str_remove(growth_form, " richness| cover"), levels = growth_form_order)) %>%
-    transmute(
-      growth_form,
-      Benchmark          = round(benchmark, 1),
-      `Observed mean`    = round(observed, 1),
-      `Unweighted score` = round(ucs_i, 1),
-      `Weighted score`   = round(wcs_i, 1),
-      `Dynamic weight`   = round(weight_i, 2)
-    ) %>%
-    pivot_longer(-growth_form, names_to = "Item", values_to = "value") %>%
-    pivot_wider(names_from = growth_form, values_from = value) %>%
-    arrange(match(Item, c("Benchmark", "Observed mean", "Unweighted score", "Weighted score", "Dynamic weight")))
-}
-
+# Data from the iNaturalist API ----
 # Returns the iNat ID of the observation field with this exact name.
 lookup_observation_field_id <- function(field_name) {
   api_response <- request("https://www.inaturalist.org/observation_fields.json") %>%
@@ -152,13 +115,12 @@ lookup_observation_field_id <- function(field_name) {
     resp_body_json()
   
   exact_matches <- keep(api_response, ~ tolower(.x$name) == tolower(field_name))
-  if (length(exact_matches) == 0) stop("No iNat observation field named '", field_name, "' was found")
+  if (length(exact_matches) == 0) stop("No iNat observation field named '", field_name, "' was found, check spelling")
   exact_matches[[1]]$id
 }
 
+## this is essential - the iNat API ping ----
 # Pulls every observation with the given site code from the iNat API (public data,
-# no login needed), 200 at a time, and returns one row per observation with one
-# column per observation field, named like the iNat CSV export.
 fetch_site_observations <- function(site_field_value, site_field_name) {
   api_pages <- list()
   last_id_seen <- 0
@@ -213,8 +175,35 @@ fetch_site_observations <- function(site_field_value, site_field_name) {
     mutate(observed_date = coalesce(as.Date(observed_on), as.Date(time_observed_at)))
 }
 
-# HTML helpers for the survey sheet ----
+# most of this is essential, but only needs to run if no PCT is given for the anchor obs ----
 
+# PCT lookup from the NSW State Vegetation Type Map (SVTM), via SEED's ArcGIS REST services. Layer 3 ("Plant Community Type with labels") is the polygon laye; the query is a point-in-polygon lookup. Names are checked at run time (see query_svtm_pct).
+svtm_services <- c(
+  "modelled extant" = "https://mapprod3.environment.nsw.gov.au/arcgis/rest/services/VIS/SVTM_NSW_Extant_PCT/MapServer",
+  "modelled pre-1750" = "https://mapprod3.environment.nsw.gov.au/arcgis/rest/services/VIS/SVTM_NSW_1750_PCT/MapServer"
+)
+svtm_pct_layer <- 3
+
+# Returns the PCT ID mapped at the point, or NA if no PCT is mapped there.
+query_svtm_pct <- function(service_url, latitude, longitude) {
+  response <- request(paste0(service_url, "/", svtm_pct_layer, "/query")) %>%
+    req_url_query(
+      geometry = paste0(longitude, ",", latitude), geometryType = "esriGeometryPoint",
+      inSR = 4326, spatialRel = "esriSpatialRelIntersects",
+      outFields = "*", returnGeometry = "false", f = "json"
+    ) %>%
+    req_perform() %>%
+    resp_body_json()
+  
+  if (!is.null(response$error)) stop("SVTM query failed: ", response$error$message)
+  if (length(response$features) == 0) return(NA_real_)
+  
+  returned_attributes <- response$features[[1]]$attributes
+  pct_id_field <- names(returned_attributes)[str_detect(tolower(names(returned_attributes)), "^pct_?id$")]
+  suppressWarnings(as.numeric(returned_attributes[[pct_id_field[1]]]))
+}
+
+# HTML helpers for the survey sheet ----
 html_escape <- function(text) {
   text %>%
     str_replace_all("&", "&amp;") %>%
@@ -223,8 +212,7 @@ html_escape <- function(text) {
     str_replace_all("\"", "&quot;")
 }
 
-# A link that opens every listed iNat observation, each in its own new tab. (The first
-# observation is also the plain href, so a single observation behaves like a normal link.)
+# A link that opens every listed iNat observation, each in its own new tab. (The first observation is also the plain href, so a single observation behaves like a normal link.)
 observation_link <- function(label, observation_ids) {
   observation_ids <- as.character(observation_ids[!is.na(observation_ids)])
   label <- html_escape(as.character(label))
@@ -315,16 +303,13 @@ external_link <- function(label, url) {
   paste0("<a href=\"", html_escape(url), "\" target=\"_blank\" rel=\"noopener\">", html_escape(label), "</a>")
 }
 
-# Page-fill estimates for the species list, in table rows per column (measured from a Safari
-# print of the TG sheet; adjust here if the layout drifts). The list is padded with blank rows
-# so it runs to the bottom of the page, and the last-page tables follow it directly if they fit.
+# Page-fill estimates for the species list, in table rows per column (measured from a Safari print of the TG sheet; adjust here if the layout drifts). The list is padded with blank rows so it runs to the bottom of the page, and the last-page tables follow it directly if they fit.
 rows_per_column_page_1    <- 42  # rows that fit under the header block on page 1
 rows_per_column_full_page <- 51  # rows that fit on a later page
 rows_per_column_summary   <- 38  # height of the last-page tables, in row equivalents
 rows_per_column_exotics   <- 48  # rows per column on each exotics page (full page less the heading); not yet measured, adjust after a test print
 
-# Growth form codes (TG, SG...) taken from the brackets in BioNet's primaryGrowthFormGroup,
-# named by growth form group as used in growth_form_order.
+# Growth form codes (TG, SG...) taken from the brackets in BioNet's primaryGrowthFormGroup,named by growth form group as used in growth_form_order.
 growth_form_codes <- growth_form %>%
   distinct(primaryGrowthFormGroup) %>%
   transmute(
@@ -339,190 +324,234 @@ if (length(growth_form_codes) < length(growth_form_order)) {
   warning("Growth form codes not found in growth_form for every group; missing ones show as '?'")
 }
 
-# PCT lookup from the NSW State Vegetation Type Map (SVTM), via SEED's ArcGIS REST services.
-# Layer 3 ("Plant Community Type with labels") is the polygon layer of each service; the
-# query is a point-in-polygon lookup. Names are checked at run time (see query_svtm_pct).
-svtm_services <- c(
-  "modelled extant" = "https://mapprod3.environment.nsw.gov.au/arcgis/rest/services/VIS/SVTM_NSW_Extant_PCT/MapServer",
-  "modelled pre-1750" = "https://mapprod3.environment.nsw.gov.au/arcgis/rest/services/VIS/SVTM_NSW_1750_PCT/MapServer"
-)
-svtm_pct_layer <- 3
-
-# Returns the PCT ID mapped at the point, or NA if no PCT is mapped there.
-query_svtm_pct <- function(service_url, latitude, longitude) {
-  response <- request(paste0(service_url, "/", svtm_pct_layer, "/query")) %>%
-    req_url_query(
-      geometry = paste0(longitude, ",", latitude), geometryType = "esriGeometryPoint",
-      inSR = 4326, spatialRel = "esriSpatialRelIntersects",
-      outFields = "*", returnGeometry = "false", f = "json"
-    ) %>%
-    req_perform() %>%
-    resp_body_json()
-  
-  if (!is.null(response$error)) stop("SVTM query failed: ", response$error$message)
-  if (length(response$features) == 0) return(NA_real_)
-  
-  returned_attributes <- response$features[[1]]$attributes
-  pct_id_field <- names(returned_attributes)[str_detect(tolower(names(returned_attributes)), "^pct_?id$")]
-  if (length(pct_id_field) == 0) {
-    stop("No PCT ID field in the SVTM response. Fields returned: ", paste(names(returned_attributes), collapse = ", "))
-  }
-  suppressWarnings(as.numeric(returned_attributes[[pct_id_field[1]]]))
-}
-
-lookup_pct_from_svtm <- function(latitude, longitude) {
-  if (is.na(latitude) || is.na(longitude)) {
-    stop("The anchor observation has no coordinates, so the PCT can't be looked up. Fill in its chosen PCT field instead.")
-  }
-  for (source_name in names(svtm_services)) {
-    pct_found <- query_svtm_pct(svtm_services[[source_name]], latitude, longitude)
-    if (!is.na(pct_found) && pct_found > 0) return(list(pct_id = pct_found, source = source_name))
-  }
-  stop("No PCT is mapped at the anchor observation's location (extant or pre-1750). Fill in its chosen PCT field instead.")
-}
-
 # Calculate VI for one site ----
+#translate purpose labels
+purpose_labels <- c("1" = "Restoration", "2" = "Impact assessment or BOS work", "3" = "Both side by side")
 
 calculate_vi <- function(site_name = NULL) {
   
-  # Ask which observation field holds the site codes (default = last one used).
-  saved_field_name <- if (file.exists(site_field_default_file)) str_trim(read_lines(site_field_default_file, n_max = 1)) else ""
-  if (length(saved_field_name) == 0 || saved_field_name == "") {
-    site_field_name <- str_trim(readline("iNat observation field that holds your site codes: "))
+  # User inputs ----
+  cache <- if (file.exists(vi_cache_file)) readRDS(vi_cache_file) else list(default_field = NA_character_, default_purpose = NA_character_, sites = tibble(field = character(), site = character(), last_used = as.Date(character())), pct_lookups = tibble(latitude = numeric(), longitude = numeric(), pct_id = numeric(), source = character(), looked_up = as.Date(character())))
+  
+  # Saved field and purpose are offered as defaults; they only change if the user opts in.
+  has_saved_settings <- !is.na(cache$default_field) && cache$default_field != "" &&
+    isTRUE(cache$default_purpose %in% names(purpose_labels))
+  change_settings <- TRUE
+  if (has_saved_settings) {
+    cat(
+      "\nSaved settings:",
+      "\n  Observation field: ", cache$default_field,
+      "\n  Purpose: ", purpose_labels[[cache$default_purpose]], "\n",
+      sep = ""
+    )
+    change_settings <- str_to_lower(str_trim(readline("Press Enter to keep these, or type c to change them: "))) == "c"
+  }
+  
+  # Which observation field holds the site codes (default = last one used).
+  if (change_settings) {
+    saved_field_name <- if (!is.na(cache$default_field)) cache$default_field else ""
+    if (saved_field_name == "") {
+      site_field_name <- str_trim(readline("iNat observation field that holds your site codes: "))
+    } else {
+      entered_field_name <- str_trim(readline(paste0("Observation field [", saved_field_name, "] (Enter to keep, or type a different one): ")))
+      site_field_name <- if (entered_field_name == "") saved_field_name else entered_field_name
+    }
   } else {
-    entered_field_name <- str_trim(readline(paste0("Observation field [", saved_field_name, "] (Enter to keep, or type a different one): ")))
-    site_field_name <- if (entered_field_name == "") saved_field_name else entered_field_name
+    site_field_name <- cache$default_field
   }
   if (site_field_name == "") stop("No observation field entered")
   
   # Look the field up first, so a mistyped name is never saved as the default
   site_field_id <- lookup_observation_field_id(site_field_name)
-  write_lines(site_field_name, site_field_default_file)
+  cache$default_field <- site_field_name
   
-  # Ask what the VI is for. Restoration leaves cultivated and locally introduced plants out of species richness (composition)
-  # and out of the tree regeneration check; impact assessment counts them; curiosity gives both.
-  cat(
-    "\n For handling native plantings and NSW-native-but-locally-introduced taxa - the VI can be calculated",
-    "\n differently to include or exclude these from the species richness and tree-regen scoring.",
-    "\n For restoration projects, the program author believes that vegetation integrity should", 
-     "\n relate to native plants completing their lifecycles on a site. So when restoration is the goal",
-    "\n I encourage a metric which scores spontaneous natives as more valuable than plantings", 
-    "\n However, when the VI score calculation needs to follow the BAM, we must include these species",
-    "\nSo, what are you calculating VI for?", 
-    "\n  1. Restoration",
-    "\n  2. Impact assessment or BOS work",
-    "\n  3. Curiosity, please give me both numbers side by side\n"
-  )
-  purpose_choice <- str_trim(readline("Choose 1, 2 or 3: "))
+  # What the VI is for. Restoration leaves cultivated and locally introduced plants out of species richness (composition)
+  # and out of the tree regeneration check; impact assessment counts them; curiosity gives both at once.
+  if (change_settings) {
+    cat(
+      
+      "\n The VI could be calculated differently for different purposes, so this program gives you the",
+      "\n option of excluding plantings and locally introduced native species from the species",
+      "\n richness and tree-regen components of the VI score. (This is recommended for",
+      "\n restoration projects, in which VI is most meaningful when it refers to native plants completing", 
+      "\n their lifecycles on a site.)",
+      "\n",
+      "\n However, when the VI score calculation needs to adhere strictly to the BAM, we must include these plants",
+      "\n",
+      "\nSo, what are you calculating VI for?", 
+      "\n",
+      "\n  1. Restoration",
+      "\n  2. Impact assessment or BOS work",
+      "\n  3. Curiosity, so please give me both numbers on the same sheet\n"
+    )
+    saved_purpose <- if (isTRUE(cache$default_purpose %in% names(purpose_labels))) cache$default_purpose else ""
+    purpose_prompt <- if (saved_purpose == "") "Choose 1, 2 or 3: " else paste0("Choose 1, 2 or 3 [", saved_purpose, "] (Enter to keep): ")
+    purpose_choice <- str_trim(readline(purpose_prompt))
+    if (purpose_choice == "" && saved_purpose != "") purpose_choice <- saved_purpose
+  } else {
+    purpose_choice <- cache$default_purpose
+  }
   if (!purpose_choice %in% c("1", "2", "3")) stop("Enter 1, 2 or 3")
+  cache$default_purpose <- purpose_choice
+  saveRDS(cache, vi_cache_file)
+  
   methods_to_run <- switch(purpose_choice, "1" = "restoration", "2" = "impact assessment", "3" = c("restoration", "impact assessment"))
   show_ranges <- purpose_choice == "3"
   
-  # Ask which site (value of that field) to score.
-  if (is.null(site_name)) site_name <- readline("Site to calculate VI for (obs field value): ")
+  # Which site (value of that field) to score: pick from sites scored before with this field, or type a new one.
+  if (is.null(site_name)) {
+    known_sites <- cache$sites %>%
+      filter(str_to_lower(field) == str_to_lower(site_field_name)) %>%
+      arrange(desc(last_used)) %>%
+      pull(site)
+    if (length(known_sites) > 0 && interactive()) {
+      site_choice <- menu(c(known_sites, "A different site (type it in)"), title = "\nSite to calculate VI for:")
+      if (site_choice == 0) stop("No site chosen")
+      site_name <- if (site_choice <= length(known_sites)) known_sites[site_choice] else readline("Site to calculate VI for (obs field value): ")
+    } else {
+      site_name <- readline("Site to calculate VI for (obs field value): ")
+    }
+  }
   if (site_name == "") stop("No site entered")
+  
+  # Observations from iNaturalist ----
   
   inat_raw <- fetch_site_observations(site_name, site_field_name)
   
-  #Wrangle and tidy ----
+  # The site returned observations, so it's a real site: remember it (most recently used first in the pick-list)
+  cache$sites <- cache$sites %>%
+    filter(!(str_to_lower(field) == str_to_lower(site_field_name) & site == site_name)) %>%
+    bind_rows(tibble(field = site_field_name, site = site_name, last_used = Sys.Date()))
+  saveRDS(cache, vi_cache_file)
+  
+  # The anchor observation needs these four fields, so stop with a plain message if a whole column is missing
+  # (none of the site's observations has that field filled in)
+  required_field_columns <- c(
+    "field:doorstep ecology vi data; foliage cover",
+    "field:doorstep ecology vi data; litter cover",
+    "field:doorstep ecology vi data; log length (m)",
+    "field:doorstep ecology vi data; tree stem size class (dbh)"
+  )
+  missing_field_columns <- setdiff(required_field_columns, names(inat_raw))
+  if (length(missing_field_columns) > 0) {
+    stop(
+      "No observation at '", site_name, "' has a value for: ",
+      paste(str_remove(missing_field_columns, "^field:doorstep ecology vi data; "), collapse = ", "),
+      ". The anchor observation needs litter cover and log length filled in, plus foliage cover or a tree stem size class (dbh)."
+    )
+  }
   
   # The chosen PCT field is optional (the PCT can be looked up instead), so make sure the column exists
   if (!"field:doorstep ecology vi data; chosen pct" %in% names(inat_raw)) {
     inat_raw[["field:doorstep ecology vi data; chosen pct"]] <- NA_real_
   }
   
-  # Rename long iNat Observation Field names to short ones for readability
+  # Rename long iNat Observation Field names to short ones for readability, and flag cultivated and
+  # locally introduced observations (missing is treated as not cultivated / not introduced)
   inat_raw <- inat_raw %>%
     rename(
-      site          = all_of(paste0("field:", tolower(site_field_name))),
       pct_id        = `field:doorstep ecology vi data; chosen pct`,
       foliage_cover = `field:doorstep ecology vi data; foliage cover`,
       litter_cover  = `field:doorstep ecology vi data; litter cover`,
       log_length    = `field:doorstep ecology vi data; log length (m)`,
       dbh_class     = `field:doorstep ecology vi data; tree stem size class (dbh)`
+    ) %>%
+    mutate(
+      cultivated = captive %in% TRUE,  # iNat's captive/cultivated flag
+      introduced_locally = introduced %in% TRUE,  # listed as introduced at the site's location
+      excluded_in_restoration = cultivated | introduced_locally
     )
   
-  ## Anchor observation and PCT (resolved before dedup, as the dedup needs the large tree threshold) ----
+  # Anchor observation ----
   
   plotwide_data <- inat_raw %>% #"plotwide_data" refers largely to components of the function score which are not necessarily related to an individual plant, but which for the purposes of our pipeline get tied by convention to the largest tree on-site.
-    filter(!is.na(site), !is.na(litter_cover), !is.na(log_length), !is.na(foliage_cover) | !is.na(dbh_class)) %>%
+    filter(!is.na(litter_cover), !is.na(log_length), !is.na(foliage_cover) | !is.na(dbh_class)) %>%
     arrange(desc(time_observed_at)) %>% # the anchor is the most recent obs with litter cover and log length filled in; its chosen PCT may be blank (then it's looked up)
-    group_by(site) %>%
     slice(1) %>%
-    ungroup() %>%
-    select(site, pct_id, litter_cover, log_length, latitude, longitude, coordinates_obscured, id, user_login, observed_date)
+    select(pct_id, litter_cover, log_length, latitude, longitude, coordinates_obscured, id, user_login, observed_date)
   
-  # The PCT on the anchor observation (manual) wins. If it's blank, look it up from the NSW State
-  # Vegetation Type Map at the anchor's coordinates: extant map first, then the modelled pre-1750 map.
+  if (nrow(plotwide_data) == 0) {
+    stop(
+      "No anchor observation found at '", site_name, "'. The anchor is a single observation with litter cover and log length filled in, ",
+      "plus foliage cover or a tree stem size class (dbh)."
+    )
+  }
+  
+  # PCT and its benchmarks ----
+  
+  # The PCT on the anchor observation (manual) wins. If it's blank, use the saved lookup for the anchor's location if there is one;
+  # otherwise look it up from the NSW State Vegetation Type Map at the anchor's coordinates (extant map first, then the modelled
+  # pre-1750 map) and save it, so SVTM is only asked once per location.
+  pct_from_cache <- FALSE
   if (is.na(plotwide_data$pct_id[1])) {
-    if (isTRUE(plotwide_data$coordinates_obscured[1])) {
-      warning("The anchor observation's coordinates are obscured, so the PCT lookup may land in the wrong polygon")
+    anchor_latitude  <- round(plotwide_data$latitude[1], 4)   # 4 decimal places is roughly 10 m
+    anchor_longitude <- round(plotwide_data$longitude[1], 4)
+    saved_lookup <- cache$pct_lookups %>%
+      filter(abs(latitude - anchor_latitude) < 1e-6, abs(longitude - anchor_longitude) < 1e-6) %>%
+      slice(1)
+    
+    if (nrow(saved_lookup) == 1) {
+      plotwide_data$pct_id[1] <- saved_lookup$pct_id
+      pct_source <- saved_lookup$source
+      pct_from_cache <- TRUE
+    } else {
+      if (isTRUE(plotwide_data$coordinates_obscured[1])) {
+        warning("The anchor observation's coordinates are obscured, so the PCT lookup may land in the wrong polygon")
+      }
+      svtm_result <- lookup_pct_from_svtm(plotwide_data$latitude[1], plotwide_data$longitude[1])
+      plotwide_data$pct_id[1] <- svtm_result$pct_id
+      pct_source <- svtm_result$source
+      cache$pct_lookups <- bind_rows(
+        cache$pct_lookups,
+        tibble(
+          latitude = anchor_latitude, longitude = anchor_longitude,
+          pct_id = as.numeric(svtm_result$pct_id), source = svtm_result$source, looked_up = Sys.Date()
+        )
+      )
+      saveRDS(cache, vi_cache_file)
     }
-    svtm_result <- lookup_pct_from_svtm(plotwide_data$latitude[1], plotwide_data$longitude[1])
-    plotwide_data$pct_id[1] <- svtm_result$pct_id
-    pct_source <- svtm_result$source
   } else {
     pct_source <- "assigned manually"
   }
-  if (!as.numeric(plotwide_data$pct_id[1]) %in% benchmark_avg$pct_id) {
-    stop("PCT ", plotwide_data$pct_id[1], " (", pct_source, ") has no benchmarks in the benchmarks table")
+  
+  chosen_pct <- as.numeric(plotwide_data$pct_id[1])
+  
+  # Benchmarks for this PCT only (average rainfall)
+  pct_benchmarks <- benchmarks %>%
+    filter(
+      as.numeric(`Plant Community Type ID(PCT ID)`) == chosen_pct,
+      str_detect(`PCT Benchmark Variation`, regex("AVERAGE RAINFALL", ignore_case = TRUE))
+    ) %>%
+    select(
+      `PCT Name`,
+      all_of(richness_cols), all_of(cover_cols),
+      `Total length of fallen logs`, `Litter cover`,
+      `No.of large trees(per 0.1ha)`, `Large Tree Threshold Size`
+    )
+  if (nrow(pct_benchmarks) == 0) {
+    stop("PCT ", chosen_pct, " (", pct_source, ") has no benchmarks in the benchmarks table")
   }
   
-  site_pct <- plotwide_data %>%
-    select(site, pct_id) %>%
-    mutate(pct_id = as.numeric(pct_id))
+  chosen_pct_name <- pct_benchmarks$`PCT Name`[1]
+  large_tree_threshold_cm <- pct_benchmarks$`Large Tree Threshold Size`
+  large_tree_benchmark    <- pct_benchmarks$`No.of large trees(per 0.1ha)`
   
-  # DBH classes at or above the PCT's large tree threshold; these skip the dedup below
-  large_tree_threshold_cm <- benchmark_avg %>%
-    filter(pct_id == site_pct$pct_id[1]) %>%
-    pull(`Large Tree Threshold Size`) %>%
-    first()
-  large_tree_classes <- dbh_class_lookup %>%
-    filter(class_lower >= large_tree_threshold_cm) %>%
-    pull(dbh_class)
+  pct_richness_benchmarks <- pct_benchmarks %>%
+    select(all_of(richness_cols)) %>%
+    pivot_longer(everything(), names_to = "growth_form", values_to = "benchmark")
   
-  ## Create inat_cleaned ----
-  # Repeat observations of the same species (and DBH class) collapse to one row, except
-  # large trees, where every observation is kept so each is counted as its own tree.
-  inat_cleaned <- inat_raw %>%
+  pct_cover_benchmarks <- pct_benchmarks %>%
+    select(all_of(cover_cols)) %>%
+    pivot_longer(everything(), names_to = "growth_form", values_to = "benchmark")
+  # Growth forms (3-tier) ----
+  
+  # TIER 1: Direct matches with BioNet's growth form list ----
+  
+  # One row per species with a foliage cover or a DBH class logged on any of its observations (the species that can feed the VI score or appear on the survey sheet species list).
+  
+  species_growth_forms <- inat_raw %>%
     filter(!is.na(foliage_cover) | !is.na(dbh_class)) %>%
-    mutate(
-      cultivated = captive %in% TRUE,  # iNat's captive/cultivated flag; missing is treated as not cultivated
-      introduced_locally = introduced %in% TRUE,  # listed as introduced at the site's location; missing is treated as not introduced
-      excluded_in_restoration = cultivated | introduced_locally,
-      large_tree_id = if_else(dbh_class %in% large_tree_classes, as.numeric(id), NA_real_)
-    ) %>%
-    arrange(desc(time_observed_at)) %>%
-    distinct(site, scientific_name, dbh_class, large_tree_id, cultivated, .keep_all = TRUE) %>%  # a cultivated and a spontaneous record of the same species are both kept
-    group_by(site, scientific_name) %>%
-    mutate(foliage_cover = if_else(time_observed_at == max(time_observed_at), foliage_cover, NA_real_)) %>%
-    ungroup() %>%
-    select(
-      id,
-      user_login,
-      observed_date,
-      site,
-      time_observed_at,
-      scientific_name,
-      pct_id,
-      foliage_cover,
-      litter_cover,
-      log_length,
-      dbh_class,
-      captive,
-      cultivated,
-      introduced_locally,
-      excluded_in_restoration,
-      taxon_id,
-      latitude,
-      longitude,
-      coordinates_obscured
-    )
-  
-  ## Join iNat Observations with BioNet Growth Forms (3-Tier) ----
-  
-  # TIER 1: Join direct matches between iNat_cleaned and growth_form
-  taxa_matched_direct <- inat_cleaned %>%
+    distinct(scientific_name) %>%
     mutate(
       lookup_name = if_else(
         !str_detect(scientific_name, "\\s"),
@@ -533,8 +562,8 @@ calculate_vi <- function(site_name = NULL) {
     left_join(bionet_lookup, by = c("lookup_name" = "scientificName")) %>%
     select(-lookup_name)
   
-  # TIER 2: Resolve misaligned taxa using APCalign 
-  unmatched_taxa <- taxa_matched_direct %>%
+  # TIER 2: Resolve misaligned taxa using APCalign ----
+  unmatched_taxa <- species_growth_forms %>%
     filter(is.na(benchmark_col)) %>%
     pull(scientific_name)
   
@@ -542,38 +571,25 @@ calculate_vi <- function(site_name = NULL) {
     apc_lookup <- create_taxonomic_update_lookup(taxa = unmatched_taxa) %>%
       select(original_name, accepted_name)
     
-    taxa_matched_apc <- taxa_matched_direct %>%
+    species_growth_forms <- species_growth_forms %>%
       left_join(apc_lookup, by = c("scientific_name" = "original_name")) %>%
       left_join(bionet_lookup, by = c("accepted_name" = "scientificName"), suffix = c("", "_apc")) %>%
       mutate(benchmark_col = coalesce(benchmark_col, benchmark_col_apc)) %>%
       select(-accepted_name, -any_of("benchmark_col_apc"))
-  } else {
-    taxa_matched_apc <- taxa_matched_direct
   }
   
-  # TIER 3: Manually assign growth-form groups to taxa not captured by the above
-  if (file.exists(bespoke_file) && file.info(bespoke_file)$size > 0) {
-    bespoke_gf <- read_csv(bespoke_file, col_types = cols(.default = "c")) %>%
-      select(1:2) %>%
-      setNames(c("scientific_name", "benchmark_col"))
-  } else {
-    bespoke_gf <- tibble(scientific_name = character(), benchmark_col = character())
-  }
+  # TIER 3: Growth form groups you have assigned by hand ----
+  bespoke_growth_forms <- if (file.exists(bespoke_file)) read_csv(bespoke_file, col_types = cols(.default = "c")) else tibble(scientific_name = character(), benchmark_col = character())
   
-  inat_joined <- taxa_matched_apc %>%
-    left_join(bespoke_gf, by = "scientific_name", suffix = c("", "_bespoke")) %>%
-    mutate(benchmark_col = coalesce(benchmark_col, benchmark_col_bespoke)) %>%
-    select(-any_of("benchmark_col_bespoke"))
+  species_growth_forms <- rows_patch(species_growth_forms, bespoke_growth_forms, by = "scientific_name", unmatched = "ignore")
   
-  unmatched_species <- inat_joined %>%
+  unmatched_species <- species_growth_forms %>%
     filter(is.na(benchmark_col)) %>%
-    distinct(scientific_name) %>%
     pull(scientific_name)
   
   if (length(unmatched_species) > 0 && interactive()) {
     growth_form_options <- growth_form %>%
       pull(primaryGrowthFormGroup) %>%
-      na.omit() %>%
       unique() %>%
       sort()
     
@@ -595,147 +611,105 @@ calculate_vi <- function(site_name = NULL) {
     }
     
     if (nrow(new_entries) > 0) {
-      file_exists <- file.exists(bespoke_file) && file.info(bespoke_file)$size > 0
-      write_csv(new_entries, bespoke_file, append = file_exists)
-      
-      inat_joined <- inat_joined %>%
-        left_join(new_entries, by = "scientific_name", suffix = c("", "_new")) %>%
-        mutate(benchmark_col = coalesce(benchmark_col, benchmark_col_new)) %>%
-        select(-any_of("benchmark_col_new"))
+      write_csv(new_entries, bespoke_file, append = file.exists(bespoke_file))
     }
   }
   
-  # Extract some VI score components ----
   
-  # Individual tree structure data (one row per individual tree per site, identified by its own dbh_class), for the tree stem size class counts.
-  tree_stem_data <- inat_joined %>%
-    filter(!is.na(site), !is.na(dbh_class)) %>%
-    select(site, scientific_name, dbh_class, cultivated, introduced_locally, excluded_in_restoration, id, user_login, observed_date)
+  
   
   # Composition Condition Score (BAM Equations 16-18, average rainfall year) ----
   
   # --- Composition: cumulative species richness per growth form group ---
-  # A species whose current foliage cover is 0 (no above-ground parts) doesn't count
-  # towards richness. Only one row per site x species keeps a non-NA foliage_cover
-  # (see inat_cleaned), so a 0 here is that species' current cover.
-  # With exclude_flagged = TRUE (restoration), a species also doesn't count if every
-  # one of its records is cultivated or listed as introduced at the site's location. complete() fills in any growth form group with zero
-  # observed richness, and keeps the site even if nothing is left to count.
+  # Counts each species with a foliage cover recorded once. A species whose latest cover is 0
+  # (no above-ground parts) doesn't count towards richness. With exclude_flagged = TRUE (restoration),
+  # a species also doesn't count if every one of its records with a cover is cultivated or listed as introduced
+  # at the site's location. complete() fills in any growth form group with zero observed richness,
+  # and keeps all six groups even if nothing is left to count.
   calculate_composition_detail <- function(exclude_flagged) {
-    inat_joined %>%
-      filter(!is.na(site), !is.na(benchmark_col)) %>%
-      group_by(site, scientific_name) %>%
-      filter(!any(foliage_cover == 0, na.rm = TRUE), !(exclude_flagged && all(excluded_in_restoration))) %>%
+    inat_raw %>%
+      filter(!is.na(foliage_cover)) %>%
+      arrange(desc(time_observed_at)) %>%
+      group_by(scientific_name) %>%
+      filter(first(foliage_cover) > 0, !(exclude_flagged && all(excluded_in_restoration))) %>%
       ungroup() %>%
-      distinct(site, benchmark_col, scientific_name) %>%
-      count(site, benchmark_col) %>%
-      rename(growth_form = benchmark_col, observed = n) %>%
-      complete(site = site_pct$site, growth_form = richness_cols, fill = list(observed = 0)) %>%
-      left_join(site_pct, by = "site") %>%
-      left_join(benchmark_richness, by = c("pct_id", "growth_form")) %>%
+      distinct(scientific_name) %>%
+      left_join(species_growth_forms, by = "scientific_name") %>%
+      filter(!is.na(benchmark_col)) %>%
+      count(benchmark_col, name = "observed") %>%
+      rename(growth_form = benchmark_col) %>%
+      complete(growth_form = richness_cols, fill = list(observed = 0)) %>%
+      left_join(pct_richness_benchmarks, by = "growth_form") %>%
       growth_form_condition_detail()
   }
   
   # One set of composition results per method being run, named by method, e.g. composition_detail_by_method[["restoration"]]
   composition_detail_by_method <- map(set_names(methods_to_run), ~ calculate_composition_detail(exclude_flagged = (.x == "restoration")))
   
-  composition_scores_by_method <- map(composition_detail_by_method, function(detail) {
-    detail %>%
-      growth_form_condition_score() %>%
-      rename(composition_score = score)
-  })
+  composition_scores_by_method <- map(composition_detail_by_method, growth_form_condition_score)
   
-  # One formatted table per site per method, e.g. composition_tables_by_method[["restoration"]][["TG"]]
-  composition_tables_by_method <- map(composition_detail_by_method, function(detail) {
-    unique(detail$site) %>%
-      set_names() %>%
-      map(~ format_condition_table(detail, .x))
-  })
+  # Structure Condition Score ----
   
   # --- Structure: cumulative foliage cover per growth form group ---
-  # Only one row per site x species keeps a non-NA foliage_cover value (see
-  # inat_cleaned), so summing across all rows per growth form still counts each
-  # species' current cover exactly once, even for tree species with several
-  # individual-tree rows.
-  cover_raw <- inat_joined %>%
-    filter(!is.na(site), !is.na(benchmark_col), !is.na(foliage_cover)) %>%
-    mutate(cover_col = str_replace(benchmark_col, "richness$", "cover")) %>%
-    group_by(site, cover_col) %>%
-    summarise(cover = sum(foliage_cover), .groups = "drop") %>%
-    pivot_wider(names_from = cover_col, values_from = cover, values_fill = 0)
-  
-  structure_detail <- cover_raw %>%
-    pivot_longer(-site, names_to = "growth_form", values_to = "observed") %>%
-    complete(site, growth_form = cover_cols, fill = list(observed = 0)) %>%
-    left_join(site_pct, by = "site") %>%
-    left_join(benchmark_cover, by = c("pct_id", "growth_form")) %>%
+  # Each species contributes its most recent observation that has a foliage cover.
+  structure_detail <- inat_raw %>%
+    filter(!is.na(foliage_cover)) %>%
+    arrange(desc(time_observed_at)) %>%
+    distinct(scientific_name, .keep_all = TRUE) %>%
+    left_join(species_growth_forms, by = "scientific_name") %>%
+    filter(!is.na(benchmark_col)) %>%
+    mutate(growth_form = str_replace(benchmark_col, "richness$", "cover")) %>%
+    group_by(growth_form) %>%
+    summarise(observed = sum(foliage_cover), .groups = "drop") %>%
+    complete(growth_form = cover_cols, fill = list(observed = 0)) %>%
+    left_join(pct_cover_benchmarks, by = "growth_form") %>%
     growth_form_condition_detail()
   
-  structure_scores <- structure_detail %>%
-    growth_form_condition_score() %>%
-    rename(structure_score = score)
-  
-  # One formatted table per site, e.g. structure_tables[["TG"]]
-  structure_tables <- unique(structure_detail$site) %>%
-    set_names() %>%
-    map(~ format_condition_table(structure_detail, .x))
+  structure_condition_score <- growth_form_condition_score(structure_detail)
   
   # Function Condition Score (BAM Equations 19-22, static weights, Table 17) ----
   
+  # Every observation with a DBH class logged (one row per observation, no collapsing: large trees are
+  # counted per observation, and the other attributes only ask whether a class is present).
+  tree_stem_data <- inat_raw %>%
+    filter(!is.na(dbh_class)) %>%
+    left_join(dbh_class_lookup, by = "dbh_class") %>%
+    select(scientific_name, dbh_class, class_lower, captive, introduced_locally, excluded_in_restoration, id, user_login, observed_date)
+  
   # Large trees, tree regeneration, and stem size classes are all derived from
-  # individual tree observations (tree_stem_data). Under restoration rules, stems
+  # the tree observations (tree_stem_data). Under restoration rules, stems
   # under 5 cm only count as tree regeneration if at least one is neither cultivated nor introduced locally.
   calculate_function_tree_attributes <- function(exclude_flagged_regen) {
     tree_stem_data %>%
-      left_join(dbh_class_lookup, by = "dbh_class") %>%
-      left_join(site_pct, by = "site") %>%
-      left_join(
-        benchmark_avg %>%
-          select(pct_id,
-                 large_tree_threshold = `Large Tree Threshold Size`,
-                 large_tree_benchmark = `No.of large trees(per 0.1ha)`),
-        by = "pct_id"
-      ) %>%
-      group_by(site, large_tree_threshold, large_tree_benchmark) %>%
       summarise(
-        observed_large_trees = sum(class_lower >= large_tree_threshold),
+        observed_large_trees = sum(class_lower >= large_tree_threshold_cm),
         tree_regen_present   = any(dbh_class == "under 5cm" & !(exclude_flagged_regen & excluded_in_restoration)),
         # stem size classes present, excluding regen (class_lower == 0) and
-        # large trees (class_lower >= large_tree_threshold)
-        num_stem_classes     = n_distinct(class_lower[class_lower > 0 & class_lower < large_tree_threshold]),
-        .groups = "drop"
+        # large trees (class_lower >= large_tree_threshold_cm)
+        num_stem_classes     = n_distinct(class_lower[class_lower > 0 & class_lower < large_tree_threshold_cm])
       ) %>%
-      left_join(stem_class_score_table, by = c("large_tree_threshold", "num_stem_classes")) %>%
+      left_join(
+        stem_class_score_table %>% filter(large_tree_threshold == large_tree_threshold_cm),
+        by = "num_stem_classes"
+      ) %>%
       transmute(
-        site,
-        ufs_large_trees  = unweighted_condition_score(observed_large_trees, large_tree_benchmark),
-        ufs_tree_regen   = if_else(tree_regen_present, 100, 0),
+        ufs_large_trees = unweighted_condition_score(observed_large_trees, large_tree_benchmark),
+        ufs_tree_regen  = if_else(tree_regen_present, 100, 0),
         ufs_stem_classes
       )
   }
   
   # Length of logs and litter cover are plot-wide measurements, compared
   # directly against their benchmarks.
-  function_plot_attributes <- plotwide_data %>%
-    select(site, litter_cover, log_length) %>%
-    left_join(site_pct, by = "site") %>%
-    left_join(
-      benchmark_avg %>%
-        select(pct_id,
-               log_benchmark = `Total length of fallen logs`,
-               litter_benchmark = `Litter cover`),
-      by = "pct_id"
-    ) %>%
-    transmute(
-      site,
-      ufs_logs   = unweighted_condition_score(log_length, log_benchmark),
-      ufs_litter = unweighted_condition_score(litter_cover, litter_benchmark)
-    )
+  function_plot_attributes <- tibble(
+    ufs_logs   = unweighted_condition_score(plotwide_data$log_length[1], pct_benchmarks$`Total length of fallen logs`),
+    ufs_litter = unweighted_condition_score(plotwide_data$litter_cover[1], pct_benchmarks$`Litter cover`)
+  )
   
   # Eq. 22: FCS = sum of each attribute's UFS x its static weight (Table 17).
   function_scores_by_method <- map(set_names(methods_to_run), function(method) {
     function_plot_attributes %>%
-      left_join(calculate_function_tree_attributes(exclude_flagged_regen = (method == "restoration")), by = "site") %>%
+      bind_cols(calculate_function_tree_attributes(exclude_flagged_regen = (method == "restoration"))) %>%
       mutate(
         function_score =
           ufs_large_trees  * 0.35 +
@@ -746,33 +720,35 @@ calculate_vi <- function(site_name = NULL) {
       )
   })
   
-  # Vegetation Integrity Score (geometric mean of the three condition scores), one row per site per method ----
+  # Vegetation Integrity Score (geometric mean of the three condition scores), one row per method ----
   
   vi_scores <- map_dfr(methods_to_run, function(method) {
-    composition_scores_by_method[[method]] %>%
-      left_join(structure_scores, by = "site") %>%
-      left_join(function_scores_by_method[[method]] %>% select(site, function_score), by = "site") %>%
-      mutate(
-        vi_method = method,
-        vi_score = (composition_score * structure_score * function_score)^(1/3)
-      ) %>%
-      relocate(vi_method)
+    tibble(
+      vi_method         = method,
+      composition_score = composition_scores_by_method[[method]],
+      structure_score   = structure_condition_score,
+      function_score    = function_scores_by_method[[method]]$function_score
+    ) %>%
+      mutate(vi_score = (composition_score * structure_score * function_score)^(1/3))
   })
   
   # Survey sheet data ----
   
-  # One row per species at the site, taken from its current observation: the most
-  # recent one with foliage cover filled in (or the most recent one if none has it).
-  species_current <- inat_joined %>%
-    filter(!is.na(site)) %>%
+  # One row per species with a foliage cover or DBH class logged, taken from its current observation: the most
+  # recent one with foliage cover filled in (or the most recent one if none has it). A species with a DBH but
+  # no cover on any observation is outside the plot area, so it is listed but not tallied.
+  species_current <- inat_raw %>%
+    filter(!is.na(foliage_cover) | !is.na(dbh_class)) %>%
     arrange(desc(!is.na(foliage_cover)), desc(time_observed_at)) %>%
-    group_by(scientific_name) %>%
-    slice(1) %>%
-    ungroup() %>%
-    mutate(growth_form_label = if_else(
-      is.na(benchmark_col), "Unassigned growth form", str_remove(benchmark_col, " richness")
-    )) %>%
-    select(scientific_name, growth_form_label, benchmark_col, foliage_cover, captive, taxon_id, id, user_login, observed_date)
+    distinct(scientific_name, .keep_all = TRUE) %>%
+    left_join(species_growth_forms, by = "scientific_name") %>%
+    mutate(
+      growth_form_label = if_else(
+        is.na(benchmark_col), "Unassigned growth form", str_remove(benchmark_col, " richness")
+      ),
+      outside_plot = is.na(foliage_cover)
+    ) %>%
+    select(scientific_name, growth_form_label, benchmark_col, foliage_cover, outside_plot, captive, taxon_id, id, user_login, observed_date)
   
   # Observations whose data went into the score: current species observations, the
   # plot-wide (anchor) observation, and the individual tree observations.
@@ -792,16 +768,9 @@ calculate_vi <- function(site_name = NULL) {
   
   recorder_logins <- sort(unique(na.omit(scoring_obs$user_login)))
   
-  chosen_pct <- site_pct$pct_id[1]
-  chosen_pct_name <- benchmarks %>%
-    filter(`Plant Community Type ID(PCT ID)` == chosen_pct) %>%
-    pull(`PCT Name`) %>%
-    first()
-  
   anchor_obs_id <- plotwide_data$id[1]
   anchor_species <- inat_raw %>% filter(id == anchor_obs_id) %>% pull(scientific_name) %>% first()
   anchor_species_label <- if_else(str_detect(anchor_species, "\\s"), anchor_species, paste0(anchor_species, " sp."))
-  pct_benchmarks <- benchmark_avg %>% filter(pct_id == chosen_pct)
   
   # Header links
   field_url <- paste0("https://www.inaturalist.org/observation_fields/", site_field_id)
@@ -824,25 +793,27 @@ calculate_vi <- function(site_name = NULL) {
     )
   }
   
-  # One row per table row: each group's species (with the group's GF code on every species row),
-  # then 5 blank rows (no GF code) for newly found species.
+  # One row per table row: each group's species (with the group's GF code on every tallied species row),
+  # then blank rows (no GF code) for newly found species. Species outside the plot area (a DBH but no cover)
+  # come last in their group, with no GF code and no cover.
   sheet_rows <- map_dfr(growth_form_groups, function(group_name) {
     group_species <- species_current %>%
       filter(growth_form_label == group_name) %>%
-      arrange(scientific_name)
+      arrange(outside_plot, scientific_name)
     
     group_code <- replace_na(unname(growth_form_codes[group_name]), "?")
     
     species_cells <- pmap_chr(
-      group_species %>% select(scientific_name, id, foliage_cover, captive, taxon_id),
-      function(scientific_name, id, foliage_cover, captive, taxon_id) {
+      group_species %>% select(scientific_name, id, foliage_cover, outside_plot, captive, taxon_id),
+      function(scientific_name, id, foliage_cover, outside_plot, captive, taxon_id) {
         display_name <- if_else(str_detect(scientific_name, "\\s"), scientific_name, paste0(scientific_name, " sp."))
         if (isTRUE(captive)) display_name <- paste0(display_name, " (cultivated)")
+        if (outside_plot) display_name <- paste0(display_name, " (outside 20mx20m plot)")
         paste0(
           "<td class=\"species-name\">",
           if (is.na(taxon_id)) html_escape(display_name) else external_link(display_name, species_search_url(taxon_id)),
           "</td>",
-          "<td class=\"num\">", observation_link(if_else(is.na(foliage_cover), "-", as.character(foliage_cover)), id), "</td>",
+          "<td class=\"num\">", if (outside_plot) "" else observation_link(if_else(is.na(foliage_cover), "-", as.character(foliage_cover)), id), "</td>",
           "<td class=\"check\"></td>"
         )
       }
@@ -852,7 +823,7 @@ calculate_vi <- function(site_name = NULL) {
     blank_row_count <- min(5, max(3, length(species_cells)))
     
     tibble(
-      gf_code = c(rep(group_code, length(species_cells)), rep("", blank_row_count)),
+      gf_code = c(if_else(group_species$outside_plot, "", group_code), rep("", blank_row_count)),
       cells   = c(species_cells, rep(blank_row_cells, blank_row_count))
     )
   })
@@ -908,34 +879,33 @@ calculate_vi <- function(site_name = NULL) {
   
   # Species that are not a part of the VI score: species at the site with no foliage cover or DBH class logged on any of their observations ----
   
-  # One row per species, from its most recent observation (for the link and cultivated flag).
-  # A species with a cover value on any observation (including 0), or a DBH class on any
-  # observation, is left out, as it's already on the VI species list.
   exotic_species <- inat_raw %>%
-    filter(!is.na(site), !is.na(scientific_name)) %>%
+    filter(!is.na(scientific_name)) %>%
     arrange(desc(time_observed_at)) %>%
     group_by(scientific_name) %>%
-    filter(all(is.na(foliage_cover)), all(is.na(dbh_class))) |> 
+    filter(all(is.na(foliage_cover)), all(is.na(dbh_class))) %>%
+    mutate(observation_ids = paste(id, collapse = ",")) %>%  # every obs of this taxon, kept before slice()
     slice(1) %>%
     ungroup() %>%
     arrange(scientific_name) %>%
-    select(scientific_name, taxon_id, captive)
+    select(scientific_name, observation_ids, captive)
   
   exotic_blank_cells <- "<td class=\"species-name\"></td>"
   
   exotic_species_cells <- pmap_chr(
     exotic_species,
-    function(scientific_name, taxon_id, captive) {
+    function(scientific_name, observation_ids, captive) {
       display_name <- if_else(str_detect(scientific_name, "\\s"), scientific_name, paste0(scientific_name, " sp."))
       if (isTRUE(captive)) display_name <- paste0(display_name, " (cultivated)")
-      paste0(
-        "<td class=\"species-name\">",
-        if (is.na(taxon_id)) html_escape(display_name) else external_link(display_name, species_search_url(taxon_id)),
-        "</td>"
-      )
+      # one obs: its own page; several: an explore view of just those obs
+      observations_url <- if (str_detect(observation_ids, ",")) {
+        paste0("https://www.inaturalist.org/observations?id=", observation_ids, "&verifiable=any")
+      } else {
+        paste0("https://www.inaturalist.org/observations/", observation_ids)
+      }
+      paste0("<td class=\"species-name\">", external_link(display_name, observations_url), "</td>")
     }
-  )
-  
+  )  
   # Layout: columns needed = species / rows per column.
   # Up to 2 columns: 2 columns on one page. 3 columns: 3 columns on one page.
   # 4 columns: 2 columns over two pages. Beyond that, as few pages as possible,
@@ -1036,11 +1006,8 @@ calculate_vi <- function(site_name = NULL) {
   
   # Last page: right table (1000 m2 plot), stem size classes present, then plot-wide logs and litter ----
   
-  large_tree_threshold <- pct_benchmarks$`Large Tree Threshold Size`
-  tree_rows <- tree_stem_data %>% left_join(dbh_class_lookup, by = "dbh_class")
-  
   # Stems under 5 cm are present but all cultivated or introduced locally: flagged where the restoration rule is in play (options 1 and 3)
-  regen_rows <- tree_rows %>% filter(dbh_class == "under 5cm")
+  regen_rows <- tree_stem_data %>% filter(dbh_class == "under 5cm")
   flag_cultivated_only_regen <- purpose_choice != "2" && nrow(regen_rows) > 0 && all(regen_rows$excluded_in_restoration)
   regen_flag_label <- if (any(regen_rows$introduced_locally)) "Yes (cultivated or introduced only)" else "Yes (cultivated only)"
   
@@ -1050,9 +1017,9 @@ calculate_vi <- function(site_name = NULL) {
   )
   
   dbh_rows <- map_chr(rev(dbh_class_lookup$dbh_class), function(this_dbh_class) {
-    class_ids   <- tree_rows %>% filter(dbh_class == this_dbh_class) %>% pull(id)
+    class_ids   <- tree_stem_data %>% filter(dbh_class == this_dbh_class) %>% pull(id)
     class_lower <- dbh_class_lookup$class_lower[dbh_class_lookup$dbh_class == this_dbh_class]
-    row_label   <- paste0(dbh_labels[[this_dbh_class]], if (isTRUE(class_lower == large_tree_threshold)) " (large tree threshold)" else "")
+    row_label   <- paste0(dbh_labels[[this_dbh_class]], if (isTRUE(class_lower == large_tree_threshold_cm)) " (large tree threshold)" else "")
     paste0(
       "<tr><th>", html_escape(row_label), "</th>",
       "<td class=\"center\">", if (length(class_ids) > 0) observation_link(if (this_dbh_class == "under 5cm" && flag_cultivated_only_regen) regen_flag_label else "Yes", class_ids) else "No", "</td>",
@@ -1063,7 +1030,7 @@ calculate_vi <- function(site_name = NULL) {
   
   plot_attribute_rows <- c(
     paste0("<tr><th>Number of large trees</th><td class=\"center\" colspan=\"2\">",
-           observation_link(paste0(sum(tree_rows$class_lower >= large_tree_threshold), " (", format_sheet_number(pct_benchmarks$`No.of large trees(per 0.1ha)`), ")"), tree_rows$id[tree_rows$class_lower >= large_tree_threshold]),
+           observation_link(paste0(sum(tree_stem_data$class_lower >= large_tree_threshold_cm), " (", format_sheet_number(large_tree_benchmark), ")"), tree_stem_data$id[tree_stem_data$class_lower >= large_tree_threshold_cm]),
            "</td></tr>"),
     paste0("<tr><th>Length of logs (m)</th><td class=\"center\" colspan=\"2\">",
            observation_link(paste0(format_sheet_number(plotwide_data$log_length[1]), " (", format_sheet_number(pct_benchmarks$`Total length of fallen logs`), ")"), anchor_obs_id),
@@ -1083,15 +1050,15 @@ calculate_vi <- function(site_name = NULL) {
   
   # Component scores table and big VI score box for one method
   method_scores_html <- function(method) {
-    site_scores <- vi_scores %>% filter(site == site_name, vi_method == method)
+    method_scores <- vi_scores %>% filter(vi_method == method)
     c(
       "<table><thead><tr><th>Composition</th><th>Structure</th><th>Function</th></tr></thead><tbody>",
-      paste0("<tr><td class=\"num\">", format_sheet_number(site_scores$composition_score),
-             "</td><td class=\"num\">", format_sheet_number(site_scores$structure_score),
-             "</td><td class=\"num\">", format_sheet_number(site_scores$function_score), "</td></tr>"),
+      paste0("<tr><td class=\"num\">", format_sheet_number(method_scores$composition_score),
+             "</td><td class=\"num\">", format_sheet_number(method_scores$structure_score),
+             "</td><td class=\"num\">", format_sheet_number(method_scores$function_score), "</td></tr>"),
       "</tbody></table>",
       "<table class=\"vi-box\"><tr><td>VI score</td>",
-      paste0("<td class=\"score\">", format_sheet_number(site_scores$vi_score), "</td>"),
+      paste0("<td class=\"score\">", format_sheet_number(method_scores$vi_score), "</td>"),
       paste0("<td class=\"note\">(calculated ", calculated_on, " using benchmarks from PCT ", chosen_pct, ")</td></tr></table>")
     )
   }
@@ -1143,14 +1110,41 @@ calculate_vi <- function(site_name = NULL) {
   message("Survey sheet written to: ", normalizePath(sheet_path))
   if (interactive()) browseURL(sheet_path)
   
+  # Console summary ----
+  
+  unassigned_taxa <- species_current %>%
+    filter(growth_form_label == "Unassigned growth form") %>%
+    pull(scientific_name)
+  
+  summary_warnings <- c(
+    if (isTRUE(plotwide_data$coordinates_obscured[1]) && pct_source != "assigned manually") {
+      "The anchor observation's coordinates are obscured, so the PCT may belong to the wrong polygon."
+    },
+    if (length(unassigned_taxa) > 0) {
+      paste0(length(unassigned_taxa), " taxa have no growth form and are left out of richness and cover: ", paste(unassigned_taxa, collapse = ", "))
+    }
+  )
+  
+  cat(
+    "\n===== VI summary: ", site_name, " =====",
+    "\nObservation field: ", site_field_name,
+    "\nPurpose: ", purpose_labels[[purpose_choice]],
+    "\nObservations fetched: ", nrow(inat_raw), " (", nrow(scoring_obs), " feed the score)",
+    "\nPCT: ", chosen_pct, " - ", chosen_pct_name, " (", pct_source, if (pct_from_cache) ", saved lookup", ")",
+    "\nAnchor observation: ", anchor_species_label, ", ", format(plotwide_data$observed_date[1], "%d %b %Y"),
+    " (https://www.inaturalist.org/observations/", anchor_obs_id, ")",
+    "\n",
+    sep = ""
+  )
+  if (length(summary_warnings) > 0) cat("Warnings:\n", paste0("  - ", summary_warnings, "\n"), sep = "")
+  cat("\n")
+  
   print(vi_scores)
   invisible(list(
     vi_scores = vi_scores,
     composition_detail_by_method = composition_detail_by_method,
     structure_detail = structure_detail,
     function_scores_by_method = function_scores_by_method,
-    composition_tables_by_method = composition_tables_by_method,
-    structure_tables = structure_tables,
     sheet_path = sheet_path
   ))
 }
