@@ -19,7 +19,7 @@ The output resembles a BAM survey sheet with VI calculations filled out, hyperli
 
 This tool is made with monitoring and collaborative restoration in mind; making it easy to communicate VI measurements to volunteer groups, clients, bush regen crews, and anyone else. 
 
-For many, a list of latin names makes for very dry reading - but an interactive collection of plant pictures to click through and explore is thoroughly interesting. With this tool, any stakeholder with a smartphone can help monitor a site and build the shared photographic library of it.
+For many, a list of latin names makes for very dry reading - but an interactive collection of plant pictures to click through and explore is thoroughly interesting. With this tool, anyone with a smartphone can help monitor a site and build the shared photographic library of it.
 
 ---
 
