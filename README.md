@@ -25,15 +25,14 @@ For many, a list of latin names makes for very dry reading - but an interactive 
 
 ## 🔍 Demonstration data
 
- Sample outputs are in the GitHub repo, download them to make the links clickable.
-
-To see how the tool works, there are 3 demonstration sites set up on iNaturalist:
-
+There are 3 demonstration sites set up on iNaturalist:
 - **"AA full floristics"**: data from a residential property in Wollongong, where as best we could we made verifiable (photographed) iNat obs of every species (both native and introduced). The true location of the data has been obscured to protect privacy.
 - **"TG"**: data from a natives-focused survey of a residential property in Sydney (inner west), where many of the plants were cultivated and already well known to the client. Consequently we did not take the time photographing every species on this property (only the spontaneous natives), but we did use iNaturalist to store a record of the presence and VI component attributes for all the native plants. As above, the true locations have been obscured.
 - **"Robert Cram Park SW corner"**: public data from a natives-focused survey of the corner of a suburban park.
 
 To try them out in R, run the script from source, then type `calculate_vi()` in the console and hit enter. R will ask for the observation field which holds your sites: use "Doorstep Ecology Virtual Herbaria". It will then ask for a site to calculate VI for: enter your choice of "AA full floristics", "TG", or "Robert Cram Park SW corner". Enjoy!
+
+ Sample outputs are in the GitHub repo, download them to make the links clickable.
 
 ---
 
